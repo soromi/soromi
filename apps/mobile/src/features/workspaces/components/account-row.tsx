@@ -1,21 +1,32 @@
-import { useCallback } from 'react'
+import { isSigningIn } from '@soromi/core'
+import { useCallback, useState } from 'react'
 import { View } from 'react-native'
 
 //Components
-import { IconButton, Text } from '@/components'
+import { Button, IconButton, Text } from '@/components'
 
 //Config
 import { defineStyles, useThemedStyles } from '@/config/theme'
 
+//Components
+import { SignInSheet } from './sign-in'
+
 //Constants
 import { WORKSPACES } from '../constants/workspaces'
+
+//Hooks
+import { useLogin } from '../hooks/use-login'
+
+//Services
+import { LinkService } from '@/services/link'
 
 //Type
 import type { AccountRowProps } from '../types'
 
 /**
  * An account an agent is bound to, as a row of its card. The first is the one its sessions start
- * under, and says so; one can be taken off while the agent has others.
+ * under, and says so; one can be taken off while the agent has others. One whose login is not
+ * signed in says so, and signs in from here (a sign-in already going is shown, not started over).
  */
 export const AccountRow = (props: AccountRowProps) => {
   const styles = useThemedStyles(makeStyles)
@@ -23,13 +34,43 @@ export const AccountRow = (props: AccountRowProps) => {
   const agent = props.agent
   const account = props.account
 
+  const login = useLogin(agent, account)
+  const [signingIn, setSigningIn] = useState(false)
+  const configDir = login.configDir
+  const step = login.step
+  const going = isSigningIn(step)
+  const signedOut = configDir !== null && login.signedIn === false
+
   const handleRemove = useCallback(() => onRemove(agent, account), [onRemove, agent, account])
+
+  const handleSignIn = useCallback(() => {
+    if (!configDir) return
+    if (!going) LinkService.send({ type: 'start-sign-in', provider: agent, configDir })
+    setSigningIn(true)
+  }, [configDir, going, agent])
+
+  const handleSignInClose = useCallback(() => setSigningIn(false), [])
 
   return (
     <View style={styles.row}>
-      <Text variant="body" numberOfLines={1} style={styles.name}>
-        {account}
-      </Text>
+      <View style={styles.name}>
+        <Text variant="body" numberOfLines={1}>
+          {account}
+        </Text>
+        {signedOut && (
+          <Text variant="caption" tone="warn">
+            {going ? WORKSPACES.signIn.signingIn : WORKSPACES.signIn.signedOut}
+          </Text>
+        )}
+      </View>
+      {signedOut && (
+        <Button
+          size="sm"
+          variant="secondary"
+          label={going ? WORKSPACES.signIn.resume : WORKSPACES.signIn.action}
+          onPress={handleSignIn}
+        />
+      )}
       {props.first && (
         <View style={styles.badge}>
           <Text variant="captionSemiBold" tone="muted">
@@ -45,6 +86,16 @@ export const AccountRow = (props: AccountRowProps) => {
           onPress={handleRemove}
         />
       )}
+      {configDir && (
+        <SignInSheet
+          visible={signingIn}
+          agent={agent}
+          account={account}
+          configDir={configDir}
+          step={step}
+          onClose={handleSignInClose}
+        />
+      )}
     </View>
   )
 }
@@ -55,6 +106,7 @@ const makeStyles = defineStyles((theme) => ({
     alignItems: 'center',
     gap: theme.spacing.sm,
     minHeight: theme.control.md,
+    paddingVertical: theme.spacing.xs,
     paddingLeft: theme.spacing.md,
     paddingRight: theme.spacing.xs,
   },

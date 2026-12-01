@@ -104,6 +104,7 @@ export const Composer = (props: ComposerProps) => {
   return (
     <View style={[styles.root, inset]}>
       {enabled && <SlashMenu session={session} draft={draft} />}
+      {props.header}
       <View style={styles.card}>
         {attachments && attachments.length > 0 && (
           <Attachments session={session} attachments={attachments} />

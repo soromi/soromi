@@ -1,3 +1,4 @@
+import { Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 //Types
@@ -20,18 +21,23 @@ export interface SkillListProps {
   showFilter?: boolean
   /** Show the kind / scope tags on each card. */
   showTags?: boolean
+  /** Asks to move a command or skill to the Trash (the host confirms first). Without it, cards
+   * offer no way to. */
+  onTrash?: (skill: Skill) => void
 }
 
 /**
  * Presentational list of a session's slash commands and skills, as cards (title, `/command` chip,
- * description, and optional kind / scope tags). It owns only its filter text; the host wires the
- * data and the insert action, so it renders the same on desktop and web.
+ * description, and optional kind / scope tags). A card shows a trash button while it is hovered or
+ * focused, when the host can move one to the Trash. It owns only its filter text; the host wires
+ * the data and the actions, so it renders the same on desktop and web.
  */
 export function SkillList({
   skills,
   onInsert,
   showFilter = true,
   showTags = true,
+  onTrash,
 }: SkillListProps) {
   const [filter, setFilter] = useState('')
 
@@ -45,6 +51,7 @@ export function SkillList({
     )
 
     return items.map((skill) => ({
+      skill,
       key: `${skill.kind}:${skill.scope}:${skill.name}`,
       name: skill.name,
       title: humanize(skill.name),
@@ -71,33 +78,47 @@ export function SkillList({
         <div className="p-3 text-[12.5px] text-[var(--soromi-text-faint)]">No skills</div>
       ) : (
         rows.map((row) => (
-          <button
-            key={row.key}
-            type="button"
-            className="flex cursor-pointer appearance-none flex-col gap-2 rounded-[13px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-tab)] px-4 py-3.5 text-left transition-colors hover:border-[var(--soromi-accent-border)] hover:bg-[var(--soromi-bg-hover)]"
-            onClick={() => onInsert(row.name)}
-            title={`Insert ${row.command}`}
-          >
-            <span className="font-bold text-[15px] text-[var(--soromi-text)]">{row.title}</span>
-            <span className="-mt-0.5 self-start whitespace-nowrap rounded-[7px] border border-[var(--soromi-accent-border)] bg-[var(--soromi-accent-dim)] px-2 py-[3px] text-[11px] text-[var(--soromi-accent)] [font-family:var(--soromi-font-mono)]">
-              {row.command}
-            </span>
-            {row.description && (
-              <span className="line-clamp-2 text-[13px] text-[var(--soromi-text-faint)] leading-[1.5]">
-                {row.description}
+          <div key={row.key} className="group relative">
+            <button
+              type="button"
+              className="flex w-full cursor-pointer appearance-none flex-col gap-2 rounded-[13px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-tab)] px-4 py-3.5 text-left transition-colors hover:border-[var(--soromi-accent-border)] hover:bg-[var(--soromi-bg-hover)]"
+              onClick={() => onInsert(row.name)}
+              title={`Insert ${row.command}`}
+            >
+              <span className="pr-8 font-bold text-[15px] text-[var(--soromi-text)]">
+                {row.title}
               </span>
-            )}
-            {showTags && (
-              <span className="mt-0.5 flex gap-1.5">
-                <span className="rounded-md border border-[var(--soromi-border)] px-[7px] py-0.5 font-medium text-[10px] text-[var(--soromi-text-faint)] uppercase tracking-[0.05em]">
-                  {row.kind}
-                </span>
-                <span className="rounded-md border border-[var(--soromi-border)] px-[7px] py-0.5 font-medium text-[10px] text-[var(--soromi-text-faint)] uppercase tracking-[0.05em]">
-                  {row.scope}
-                </span>
+              <span className="-mt-0.5 self-start whitespace-nowrap rounded-[7px] border border-[var(--soromi-accent-border)] bg-[var(--soromi-accent-dim)] px-2 py-[3px] text-[11px] text-[var(--soromi-accent)] [font-family:var(--soromi-font-mono)]">
+                {row.command}
               </span>
+              {row.description && (
+                <span className="line-clamp-2 text-[13px] text-[var(--soromi-text-faint)] leading-[1.5]">
+                  {row.description}
+                </span>
+              )}
+              {showTags && (
+                <span className="mt-0.5 flex gap-1.5">
+                  <span className="rounded-md border border-[var(--soromi-border)] px-[7px] py-0.5 font-medium text-[10px] text-[var(--soromi-text-faint)] uppercase tracking-[0.05em]">
+                    {row.kind}
+                  </span>
+                  <span className="rounded-md border border-[var(--soromi-border)] px-[7px] py-0.5 font-medium text-[10px] text-[var(--soromi-text-faint)] uppercase tracking-[0.05em]">
+                    {row.scope}
+                  </span>
+                </span>
+              )}
+            </button>
+            {onTrash && (
+              <button
+                type="button"
+                aria-label={`Move ${row.command} to the Trash`}
+                title="Move to Trash"
+                className="absolute top-2.5 right-2.5 inline-flex h-7 w-7 cursor-pointer appearance-none items-center justify-center rounded-[7px] border-none bg-transparent text-[var(--soromi-text-faint)] opacity-0 transition hover:bg-[var(--soromi-danger-soft)] hover:text-[var(--soromi-danger)] focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
+                onClick={() => onTrash(row.skill)}
+              >
+                <Trash2 size={15} strokeWidth={1.8} />
+              </button>
             )}
-          </button>
+          </div>
         ))
       )}
     </div>

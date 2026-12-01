@@ -22,9 +22,15 @@ permissionMode: PermissionMode,
  */
 model?: string, effort?: string, 
 /**
- * A user-set tab name. Absent means the tab shows its account (auto-indexed on collision).
+ * A user-set tab name. Absent means the tab shows its `topic`, or else its account
+ * (auto-indexed on collision).
  */
 title?: string, 
+/**
+ * What its conversation is about, for a tab with no `title` of its own: the name the
+ * conversation was given, or else the start of its first prompt. Absent until it has one.
+ */
+topic?: string, 
 /**
  * Sub-agents the agent spawned this turn (Claude `Task` calls), each with its live status.
  * Kept for the turn (finished ones stay, marked `done`), cleared on the next user prompt.
@@ -53,7 +59,7 @@ queued?: Array<QueuedTurn>,
 queuePaused?: boolean, 
 /**
  * When its status last changed (a turn started or ended, a request came up), in Unix
- * seconds: how long ago it was last at work. Absent until it first changes after the daemon
- * starts.
+ * seconds: how long ago it was last at work. A tab restored when the daemon starts takes it
+ * from when its conversation was last written; absent for one that has none yet.
  */
 updated?: number, };

@@ -20,6 +20,12 @@ export { Loader } from './loader'
 export { Logo } from './logo'
 export { Markdown } from './markdown'
 export { Option } from './option'
+export { PageStream } from './page-stream'
+export type {
+  PageStreamHandle,
+  PageStreamSize,
+  PageStreamTouch,
+} from './page-stream/types'
 export { Picture } from './picture'
 export { PictureViewer } from './picture-viewer'
 export { ProviderMark } from './provider-mark'

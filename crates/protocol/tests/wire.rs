@@ -5,11 +5,12 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use soromi_protocol::{
-    AccountProfile, AgentAccount, ChatCursor, ChatEvent, ChatFile, ClientMessage, DeviceRoute,
-    DeviceSummary, DirEntry, EntryKind, HostInfo, IncompatibleAction, KeepAwakeMode, Launcher,
-    PastConversation, PermissionMode, ProviderConfig, QueuedTurn, RemoteConfig, RemoteDefaults,
-    ServerMessage, SessionMode, SessionSummary, ShellSummary, SlashCommand, Status, SubAgent,
-    WorkspaceSummary,
+    AccountProfile, AgentAccount, BrowserAction, BrowserInput, ChatCursor, ChatEvent, ChatFile,
+    CheckState, ClientMessage, DeviceRoute, DeviceSummary, DirEntry, EntryKind, HostInfo,
+    IncompatibleAction, KeepAwakeMode, Launcher, LocalPort, MergeState, PastConversation,
+    PermissionMode, PointerAction, ProviderConfig, PullRequestSummary, QueuedTurn, RemoteConfig,
+    RemoteDefaults, ReviewDecision, ServerMessage, SessionMode, SessionSummary, ShellSummary,
+    SignInStep, SlashCommand, Status, SubAgent, WorkspaceSummary,
 };
 
 fn assert_client(msg: ClientMessage, expected: Value) {
@@ -72,6 +73,212 @@ fn conversations_are_listed_and_resumed() {
                 "updated": 1_700_000_000,
                 "session": "s1"
             }]
+        }),
+    );
+}
+
+#[test]
+fn a_browser_tab_is_opened_watched_and_driven() {
+    assert_client(
+        ClientMessage::BrowserOpen {
+            workspace: "kazomi".into(),
+            tab: "browser:1".into(),
+            url: "3000".into(),
+        },
+        json!({ "type": "browser-open", "workspace": "kazomi", "tab": "browser:1", "url": "3000" }),
+    );
+    assert_client(
+        ClientMessage::BrowserWatch {
+            tab: "browser:1".into(),
+            width: 412,
+            height: 800,
+            scale: 263,
+            mobile: true,
+        },
+        json!({
+            "type": "browser-watch", "tab": "browser:1",
+            "width": 412, "height": 800, "scale": 263, "mobile": true,
+        }),
+    );
+    assert_client(
+        ClientMessage::BrowserGo {
+            tab: "browser:1".into(),
+            action: BrowserAction::Back,
+        },
+        json!({ "type": "browser-go", "tab": "browser:1", "action": "back" }),
+    );
+    assert_client(
+        ClientMessage::BrowserFrameAck {
+            tab: "browser:1".into(),
+            seq: 7,
+        },
+        json!({ "type": "browser-frame-ack", "tab": "browser:1", "seq": 7 }),
+    );
+    for (input, expected) in [
+        (
+            BrowserInput::Tap { x: 10, y: 20 },
+            json!({ "kind": "tap", "x": 10, "y": 20 }),
+        ),
+        (
+            BrowserInput::Pointer {
+                action: PointerAction::Move,
+                x: 1,
+                y: 2,
+            },
+            json!({ "kind": "pointer", "action": "move", "x": 1, "y": 2 }),
+        ),
+        (
+            BrowserInput::Wheel {
+                x: 1,
+                y: 2,
+                dx: 0,
+                dy: 30,
+            },
+            json!({ "kind": "wheel", "x": 1, "y": 2, "dx": 0, "dy": 30 }),
+        ),
+        (
+            BrowserInput::Key {
+                key: "Enter".into(),
+            },
+            json!({ "kind": "key", "key": "Enter" }),
+        ),
+        (
+            BrowserInput::Text { text: "hi".into() },
+            json!({ "kind": "text", "text": "hi" }),
+        ),
+    ] {
+        assert_client(
+            ClientMessage::BrowserInput {
+                tab: "browser:1".into(),
+                input,
+            },
+            json!({ "type": "browser-input", "tab": "browser:1", "input": expected }),
+        );
+    }
+    assert_client(
+        ClientMessage::BrowserReport {
+            tab: "browser:1".into(),
+            url: "http://localhost:3000/".into(),
+            title: "App".into(),
+        },
+        json!({
+            "type": "browser-report", "tab": "browser:1",
+            "url": "http://localhost:3000/", "title": "App",
+        }),
+    );
+    assert_server(
+        ServerMessage::BrowserFrame {
+            tab: "browser:1".into(),
+            seq: 7,
+            data: "AAAA".into(),
+            width: 412,
+            height: 800,
+        },
+        json!({
+            "type": "browser-frame", "tab": "browser:1", "seq": 7,
+            "data": "AAAA", "width": 412, "height": 800,
+        }),
+    );
+    assert_server(
+        ServerMessage::BrowserState {
+            tab: "browser:1".into(),
+            url: "http://localhost:3000/".into(),
+            title: "App".into(),
+            loading: false,
+            can_go_back: true,
+            can_go_forward: false,
+        },
+        json!({
+            "type": "browser-state", "tab": "browser:1",
+            "url": "http://localhost:3000/", "title": "App",
+            "loading": false, "canGoBack": true, "canGoForward": false,
+        }),
+    );
+    assert_server(
+        ServerMessage::LocalPorts {
+            ports: vec![
+                LocalPort {
+                    port: 5173,
+                    process: Some("node".into()),
+                },
+                LocalPort {
+                    port: 8080,
+                    process: None,
+                },
+            ],
+        },
+        json!({
+            "type": "local-ports",
+            "ports": [{ "port": 5173, "process": "node" }, { "port": 8080 }],
+        }),
+    );
+}
+
+#[test]
+fn a_sign_in_is_started_answered_and_followed() {
+    assert_client(
+        ClientMessage::StartSignIn {
+            provider: "claude".into(),
+            config_dir: "~/.soromi/accounts/work/claude".into(),
+        },
+        json!({
+            "type": "start-sign-in",
+            "provider": "claude",
+            "configDir": "~/.soromi/accounts/work/claude"
+        }),
+    );
+    assert_client(
+        ClientMessage::SignInCode {
+            provider: "claude".into(),
+            config_dir: "~/c".into(),
+            code: "abc#def".into(),
+        },
+        json!({ "type": "sign-in-code", "provider": "claude", "configDir": "~/c", "code": "abc#def" }),
+    );
+    assert_client(
+        ClientMessage::CancelSignIn {
+            provider: "codex".into(),
+            config_dir: "~/x".into(),
+        },
+        json!({ "type": "cancel-sign-in", "provider": "codex", "configDir": "~/x" }),
+    );
+    assert_server(
+        ServerMessage::SignIn {
+            provider: "codex".into(),
+            config_dir: "~/x".into(),
+            step: SignInStep::Open {
+                url: "https://auth.openai.com/codex/device".into(),
+                code: Some("9FWZ-KWIMR".into()),
+                paste: false,
+                opened: false,
+            },
+        },
+        json!({
+            "type": "sign-in",
+            "provider": "codex",
+            "configDir": "~/x",
+            "step": {
+                "state": "open",
+                "url": "https://auth.openai.com/codex/device",
+                "code": "9FWZ-KWIMR",
+                "paste": false,
+                "opened": false
+            }
+        }),
+    );
+    assert_server(
+        ServerMessage::SignIn {
+            provider: "claude".into(),
+            config_dir: "~/c".into(),
+            step: SignInStep::Failed {
+                message: "Invalid code".into(),
+            },
+        },
+        json!({
+            "type": "sign-in",
+            "provider": "claude",
+            "configDir": "~/c",
+            "step": { "state": "failed", "message": "Invalid code" }
         }),
     );
 }
@@ -253,6 +460,7 @@ fn client_update_space_carries_account_bindings() {
             folders: vec!["api".into(), "web".into()],
             root: None,
             instructions: Some("Prefer TypeScript".into()),
+            color: None,
         },
         json!({
             "type": "update-space",
@@ -275,6 +483,7 @@ fn server_session_opened() {
                 account: "work".into(),
                 status: Status::Idle,
                 title: None,
+                topic: None,
                 subagents: Vec::new(),
                 activity: None,
                 mode: SessionMode::Terminal,
@@ -454,6 +663,7 @@ fn server_workspace_list_and_summary() {
                     account: "personal".into(),
                     status: Status::Idle,
                     title: Some("build".into()),
+                    topic: Some("Fix the login redirect".into()),
                     subagents: vec![SubAgent {
                         id: None,
                         name: "Map v1 to v2".into(),
@@ -480,8 +690,10 @@ fn server_workspace_list_and_summary() {
                     title: "api".into(),
                     opened_by: Some("phone-1".into()),
                 }],
+                browser_tabs: Vec::new(),
                 muted: false,
                 instructions: None,
+                color: None,
             }],
         },
         json!({
@@ -498,6 +710,7 @@ fn server_workspace_list_and_summary() {
                     "account": "personal",
                     "status": "idle",
                     "title": "build",
+                    "topic": "Fix the login redirect",
                     "subagents": [{ "name": "Map v1 to v2", "status": "thinking", "started_at": 1_700_000_000 }],
                     "activity": "Editing config.ts",
                     "mode": "terminal",
@@ -982,5 +1195,139 @@ fn a_terminal_reports_its_size() {
             rows: 40,
         },
         json!({ "type": "terminal-size", "session": "s1", "cols": 120, "rows": 40 }),
+    );
+}
+
+#[test]
+fn pull_requests_travel_with_their_states_spelled_out() {
+    assert_server(
+        ServerMessage::PullRequests {
+            workspace: "kazomi".into(),
+            folder: "api".into(),
+            repo: Some("kazomi/api".into()),
+            viewer: Some("juandl".into()),
+            pulls: vec![PullRequestSummary {
+                number: 412,
+                title: "feat(calendar): bulk reschedule".into(),
+                url: "https://github.com/kazomi/api/pull/412".into(),
+                author: "marta".into(),
+                base: "develop".into(),
+                head: "feature/bulk-reschedule".into(),
+                additions: 214,
+                deletions: 38,
+                changed_files: 18,
+                draft: false,
+                updated_at: 1_764_460_800,
+                review: ReviewDecision::ReviewRequired,
+                checks: CheckState::Pending,
+                merge: MergeState::Mergeable,
+                review_requested: true,
+                mine: false,
+                ticket: Some("BKR-118".into()),
+            }],
+            error: None,
+        },
+        json!({
+            "type": "pull-requests", "workspace": "kazomi", "folder": "api",
+            "repo": "kazomi/api", "viewer": "juandl",
+            "pulls": [{
+                "number": 412, "title": "feat(calendar): bulk reschedule",
+                "url": "https://github.com/kazomi/api/pull/412",
+                "author": "marta", "base": "develop", "head": "feature/bulk-reschedule",
+                "additions": 214, "deletions": 38, "changedFiles": 18, "draft": false,
+                "updatedAt": 1764460800,
+                "review": "review-required", "checks": "pending", "merge": "mergeable",
+                "reviewRequested": true, "mine": false, "ticket": "BKR-118"
+            }]
+        }),
+    );
+    assert_client(
+        ClientMessage::PullRequest {
+            workspace: "kazomi".into(),
+            folder: "".into(),
+            number: 412,
+        },
+        json!({ "type": "pull-request", "workspace": "kazomi", "folder": "", "number": 412 }),
+    );
+}
+
+#[test]
+fn the_review_message_is_asked_set_and_told() {
+    assert_client(
+        ClientMessage::GetReviewTemplate,
+        json!({ "type": "get-review-template" }),
+    );
+    assert_client(
+        ClientMessage::SetReviewTemplate {
+            template: "Review {number}".into(),
+        },
+        json!({ "type": "set-review-template", "template": "Review {number}" }),
+    );
+    assert_server(
+        ServerMessage::ReviewTemplate { template: None },
+        json!({ "type": "review-template" }),
+    );
+    assert_server(
+        ServerMessage::ReviewTemplate {
+            template: Some("Review {number}".into()),
+        },
+        json!({ "type": "review-template", "template": "Review {number}" }),
+    );
+}
+
+#[test]
+fn a_picture_is_asked_for_and_comes_as_bytes_or_a_reason() {
+    assert_client(
+        ClientMessage::FetchImage {
+            url: "https://github.com/user-attachments/assets/abc".into(),
+        },
+        json!({ "type": "fetch-image", "url": "https://github.com/user-attachments/assets/abc" }),
+    );
+    assert_server(
+        ServerMessage::Image {
+            url: "https://github.com/user-attachments/assets/abc".into(),
+            media_type: Some("image/png".into()),
+            data: Some("iVBORw0KGgo=".into()),
+            error: None,
+        },
+        json!({
+            "type": "image", "url": "https://github.com/user-attachments/assets/abc",
+            "mediaType": "image/png", "data": "iVBORw0KGgo="
+        }),
+    );
+    assert_server(
+        ServerMessage::Image {
+            url: "https://example.com/x.png".into(),
+            media_type: None,
+            data: None,
+            error: Some("Only pictures on GitHub are fetched this way.".into()),
+        },
+        json!({
+            "type": "image", "url": "https://example.com/x.png",
+            "error": "Only pictures on GitHub are fetched this way."
+        }),
+    );
+}
+
+#[test]
+fn a_conversation_is_handed_over_moving_or_staying() {
+    assert_client(
+        ClientMessage::HandOverSession {
+            session: "s1".into(),
+            account: "work".into(),
+            keep: false,
+        },
+        json!({ "type": "hand-over-session", "session": "s1", "account": "work", "keep": false }),
+    );
+    assert_eq!(
+        serde_json::from_value::<ClientMessage>(
+            json!({ "type": "hand-over-session", "session": "s1", "account": "work" })
+        )
+        .unwrap(),
+        ClientMessage::HandOverSession {
+            session: "s1".into(),
+            account: "work".into(),
+            keep: false,
+        },
     );
 }

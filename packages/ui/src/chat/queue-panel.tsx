@@ -1,13 +1,17 @@
 import { Clock, Paperclip, X } from 'lucide-react'
 
+//Components
+import { TRAY_BUTTON } from './composer-tray'
+
 //Types
 import type { QueuedTurn } from '@soromi/protocol'
 
 /**
- * The messages queued over the chat composer: typed while the agent worked, each goes out as the
- * next turn once the running one ends, one at a time, in this order. The daemon holds them, so
- * every device shows the same queue. A row can be sent now (it then steers the running turn, as a
- * message sent mid-turn does) or dropped. After a stop the queue is held until a turn is sent.
+ * The messages queued, as a part of the tab over the chat composer: typed while the agent worked,
+ * each goes out as the next turn once the running one ends, one at a time, in this order. The
+ * daemon holds them, so every device shows the same queue. A row can be sent now (it then steers
+ * the running turn, as a message sent mid-turn does) or dropped. After a stop the queue is held
+ * until a turn is sent.
  */
 export function QueuePanel({
   queued,
@@ -25,8 +29,8 @@ export function QueuePanel({
   if (queued.length === 0) return null
 
   return (
-    <div className="mb-2 flex flex-col rounded-[12px] border border-[var(--soromi-border)] px-4 py-2">
-      <div className="flex items-center gap-2 py-1 text-[12.5px] text-[var(--soromi-text-faint)]">
+    <div className="flex flex-col py-1.5 pr-2 pl-3.5">
+      <div className="flex items-center gap-2 py-1 text-[12px] text-[var(--soromi-text-faint)]">
         <Clock className="size-3.5 flex-none" />
         <span className="truncate">
           {paused
@@ -37,9 +41,9 @@ export function QueuePanel({
         </span>
       </div>
       {queued.map((turn) => (
-        <div key={turn.id} className="flex items-center gap-2 py-1.5">
+        <div key={turn.id} className="flex items-center gap-2 py-1">
           <span
-            className="min-w-0 flex-1 truncate text-[14px] text-[var(--soromi-text)]"
+            className="min-w-0 flex-1 truncate text-[13px] text-[var(--soromi-text)]"
             title={turn.text}
           >
             {turn.text || 'Attachments only'}
@@ -58,7 +62,7 @@ export function QueuePanel({
             disabled={disabled}
             onClick={() => onUnqueue(turn.id, true)}
             title="Send it now: the agent reads it as it works, without waiting for the turn to end"
-            className="flex-none cursor-pointer appearance-none rounded-lg border border-[var(--soromi-border)] bg-transparent px-2.5 py-1 font-medium text-[12.5px] text-[var(--soromi-text-dim)] transition-colors hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text)] disabled:cursor-default disabled:opacity-50"
+            className={TRAY_BUTTON}
           >
             Send now
           </button>

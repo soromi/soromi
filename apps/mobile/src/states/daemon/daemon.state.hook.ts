@@ -60,6 +60,36 @@ export const useDaemonWorkspaceShells = (workspace: string) =>
   useStore(DaemonStore, (state) => state.workspaces.find((w) => w.name === workspace)?.shells)
 
 /**
+ * @description Whether the Browser tab is on, on the computer
+ */
+export const useDaemonBrowserEnabled = () =>
+  useStore(DaemonStore, (state) => state.browser?.enabled ?? false)
+
+/**
+ * @description A workspace's Browser tabs, as the daemon lists them for every device; `undefined`
+ * when it has none
+ */
+export const useDaemonWorkspaceBrowserTabs = (workspace: string) =>
+  useStore(DaemonStore, (state) => state.workspaces.find((w) => w.name === workspace)?.browser_tabs)
+
+/**
+ * @description Where a watched Browser tab's page is, once it has said
+ */
+export const useDaemonBrowserPage = (tab: string) =>
+  useStore(DaemonStore, (state) => state.browserPages[tab])
+
+/**
+ * @description Why a Browser tab could not do what was asked, until it next does
+ */
+export const useDaemonBrowserFailure = (tab: string) =>
+  useStore(DaemonStore, (state) => state.browserFailures[tab])
+
+/**
+ * @description The ports something on the computer listens on, as last asked
+ */
+export const useDaemonLocalPorts = () => useStore(DaemonStore, (state) => state.localPorts)
+
+/**
  * @description The plan usage of a workspace's agents, as the computer last read it; `undefined`
  * until it answers
  */
@@ -111,6 +141,18 @@ export const useDaemonBindings = (session: string) =>
  * @description The account profiles on the computer, empty until the daemon has sent them
  */
 export const useDaemonAccounts = () => useStore(DaemonStore, (state) => state.accounts)
+
+/**
+ * @description Whether a login (`loginKey`) is signed in, once the daemon has checked it
+ */
+export const useDaemonSignedIn = (key: string | null) =>
+  useStore(DaemonStore, (state) => (key ? state.providerStatus[key] : undefined))
+
+/**
+ * @description How a login's sign-in is going, from whichever device started it
+ */
+export const useDaemonSignIn = (key: string | null) =>
+  useStore(DaemonStore, (state) => (key ? state.signIns[key] : undefined))
 
 /**
  * @description A provider's models, or `undefined` when it lists none or the list has not arrived

@@ -43,14 +43,16 @@ export const Button = ({ size = 'md', variant = 'primary', ...props }: Props) =>
       style={getStyle}
       onPress={props.onPress}
     >
-      {/* One line, always. Some Android phones draw a bold label a little wider than it was
-          measured, which would push its last word onto a line the button has no room for: there
-          the text gives up the few percent it needs instead. */}
+      {/* One line, always. Android's default line breaking measures a bold label a little
+          narrower than it draws it, which cut off its last letters or pushed its last word onto a
+          line the button has no room for; the simple one measures it as drawn. Centred, so if a
+          phone still differs, the slack falls on both sides rather than as a gap on the right. */}
       <Text
         variant={getLabelVariant(size)}
         tone={getLabelTone(variant)}
         numberOfLines={1}
-        adjustsFontSizeToFit
+        textBreakStrategy="simple"
+        style={styles.label}
       >
         {props.label}
       </Text>

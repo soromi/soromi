@@ -1,6 +1,8 @@
 /**
- * How long the window may be in front with nobody using it before the person counts as away: the
- * daemon then pushes banners to their phone again, as it does when the window is behind another.
+ * How long the window may be in front with nobody using it before the person counts as away from
+ * the app: the daemon then shows banners on this computer again, as it does when the window is
+ * behind another. Away from the computer itself (the shell's `presence`), the phone is pushed them
+ * too.
  */
 export const AWAY_MS = 3 * 60 * 1000
 
@@ -15,25 +17,46 @@ export function isAttended(focused: boolean, lastInput: number, now: number): bo
   return focused && now - lastInput < AWAY_MS
 }
 
+/** Where the person is, as the daemon is told it. */
+export type Attention = {
+  /** At the app: its window is in front and in use (`isAttended`). */
+  attended: boolean
+  /**
+   * At the computer, in any app, as the shell says: the daemon then shows its banners here and
+   * leaves the phone in a pocket alone. Someone at the app is at the computer, whatever it says.
+   */
+  here: boolean
+}
+
+export function getAttention(attended: boolean, here: boolean): Attention {
+  return { attended, here: here || attended }
+}
+
 /**
- * Follows whether someone is at the app and calls `report` each time that changes, and once to
- * start. The window coming to the front counts as being used. `resend` reports it again (to a
- * daemon that started over); `stop` ends it.
+ * Follows where the person is and calls `report` each time that changes, and once to start: at the
+ * app (its window in front and in use; coming to the front counts as being used), and at the
+ * computer at all (`presence`, the shell's). `resend` reports it again (to a daemon that started
+ * over); `stop` ends it.
  */
-export function watchAttention(report: (attended: boolean) => void) {
+export function watchAttention(
+  report: (attention: Attention) => void,
+  presence: (handler: (here: boolean) => void) => () => void,
+) {
   let lastInput = Date.now()
-  let reported: boolean | null = null
+  // Nobody is taken to be at the computer until the shell says so.
+  let here = false
+  let reported: Attention | null = null
 
   const check = () => {
-    const attended = isAttended(document.hasFocus(), lastInput, Date.now())
-    if (attended === reported) return
-    reported = attended
-    report(attended)
+    const next = getAttention(isAttended(document.hasFocus(), lastInput, Date.now()), here)
+    if (reported?.attended === next.attended && reported.here === next.here) return
+    reported = next
+    report(next)
   }
   const onInput = () => {
     lastInput = Date.now()
     // Back from being away: said at once, not at the next look.
-    if (reported === false) check()
+    if (reported?.attended === false) check()
   }
   const onFocus = () => {
     lastInput = Date.now()
@@ -44,6 +67,10 @@ export function watchAttention(report: (attended: boolean) => void) {
   window.addEventListener('blur', check)
   for (const event of INPUT_EVENTS) window.addEventListener(event, onInput, { passive: true })
   const timer = setInterval(check, CHECK_MS)
+  const offPresence = presence((value) => {
+    here = value
+    check()
+  })
   check()
 
   return {
@@ -53,6 +80,7 @@ export function watchAttention(report: (attended: boolean) => void) {
     },
     stop: () => {
       clearInterval(timer)
+      offPresence()
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('blur', check)
       for (const event of INPUT_EVENTS) window.removeEventListener(event, onInput)

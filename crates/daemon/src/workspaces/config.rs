@@ -47,6 +47,9 @@ pub struct Workspace {
     /// Instructions appended to the agent's system prompt for this workspace's sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// Its color, as `#rrggbb` (see `normalize_color`). Absent when none was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// A persisted space under `~/.soromi/spaces.json`: the committable config plus its absolute
@@ -64,7 +67,46 @@ pub struct PersistedSpace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+}
+
+/// A workspace color as it is kept: `#rrggbb`, lower-case, with or without the `#` as typed.
+/// `None` for a blank one (no color); an error for anything else.
+pub fn normalize_color(raw: &str) -> anyhow::Result<Option<String>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(Some(format!("#{}", hex.to_ascii_lowercase())))
+    } else {
+        anyhow::bail!("a color is written as #rrggbb, not \"{trimmed}\"")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_color;
+
+    #[test]
+    fn a_color_is_kept_as_six_lower_case_hex_digits() {
+        assert_eq!(
+            normalize_color("#3ECF8E").unwrap().as_deref(),
+            Some("#3ecf8e")
+        );
+        assert_eq!(
+            normalize_color(" 6b93d6 ").unwrap().as_deref(),
+            Some("#6b93d6")
+        );
+        assert_eq!(normalize_color("").unwrap(), None);
+        assert_eq!(normalize_color("   ").unwrap(), None);
+        assert!(normalize_color("#fff").is_err());
+        assert!(normalize_color("green").is_err());
+        assert!(normalize_color("#3ecf8e00").is_err());
+    }
 }

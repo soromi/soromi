@@ -45,6 +45,16 @@ struct StoredConfig {
     /// Whether paired devices may connect directly on a shared network. Absent means on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     direct: Option<bool>,
+    /// Whether the Browser tab is on. Absent means off: it needs a Chromium-based browser, which
+    /// the settings say whether this computer has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    browser: Option<bool>,
+    /// The browser it uses, by its executable; empty for the first one found.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    browser_path: String,
+    /// The message a review session opens with, as the person wrote it; empty for Soromi's own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    review_template: String,
 }
 
 fn config_path() -> PathBuf {
@@ -168,22 +178,92 @@ fn override_of(value: &str, fallback: &str) -> String {
 /// does a field that only repeats the default. Returns the resolved config after the change.
 pub fn set_remote_config(config: &RemoteConfig) -> std::io::Result<RemoteConfig> {
     let defaults = remote_defaults();
+    // What else the file holds (the Browser tab's settings) stays as it is.
     let stored = StoredConfig {
         relay_url: override_of(&relay_address(&config.relay_url), &defaults.relay_url),
         access_key: override_of(&config.access_key, &defaults.access_key),
         direct: Some(config.direct),
+        ..load_config()
     };
-    let json = serde_json::to_string_pretty(&stored)?;
-
-    std::fs::create_dir_all(soromi_home())?;
-    std::fs::write(config_path(), format!("{json}\n"))?;
+    save_config(&stored)?;
 
     Ok(remote_config())
+}
+
+fn save_config(stored: &StoredConfig) -> std::io::Result<()> {
+    let json = serde_json::to_string_pretty(stored)?;
+    std::fs::create_dir_all(soromi_home())?;
+    std::fs::write(config_path(), format!("{json}\n"))
+}
+
+/// Whether the Browser tab is on: off until turned on (config file `browser`).
+pub fn browser_enabled() -> bool {
+    load_config().browser.unwrap_or(false)
+}
+
+/// The browser the Browser tab was set to use, if one was picked.
+pub fn browser_path() -> Option<String> {
+    Some(load_config().browser_path).filter(|path| !path.trim().is_empty())
+}
+
+/// Turns the Browser tab on or off, and picks its browser (`None` keeps the one picked).
+pub fn set_browser(enabled: bool, path: Option<&str>) -> std::io::Result<()> {
+    let stored = load_config();
+    let browser_path = path
+        .map(str::to_string)
+        .unwrap_or(stored.browser_path.clone());
+    save_config(&StoredConfig {
+        browser: Some(enabled),
+        browser_path,
+        ..stored
+    })
+}
+
+/// The message a review session opens with, if the person wrote their own (config file
+/// `reviewTemplate`); `None` for Soromi's own.
+pub fn review_template() -> Option<String> {
+    Some(load_config().review_template).filter(|template| !template.trim().is_empty())
+}
+
+/// Sets the message a review session opens with; blank goes back to Soromi's own.
+pub fn set_review_template(template: &str) -> std::io::Result<()> {
+    let stored = load_config();
+    save_config(&StoredConfig {
+        review_template: template.trim().to_string(),
+        ..stored
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn the_browser_setting_and_the_remote_ones_keep_each_other() {
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+
+        // Off until turned on.
+        assert!(!browser_enabled());
+        set_browser(true, Some("/opt/chrome/chrome")).unwrap();
+        set_remote_config(&RemoteConfig {
+            relay_url: "wss://mine.example".into(),
+            access_key: "key".into(),
+            direct: false,
+        })
+        .unwrap();
+        assert!(browser_enabled());
+        assert_eq!(browser_path().as_deref(), Some("/opt/chrome/chrome"));
+
+        // Turned off, the browser picked stays picked, and the relay stays.
+        set_browser(false, None).unwrap();
+        assert!(!browser_enabled());
+        assert_eq!(browser_path().as_deref(), Some("/opt/chrome/chrome"));
+        assert_eq!(relay_url(), "wss://mine.example");
+
+        crate::home::set_soromi_home(None);
+    }
 
     #[test]
     fn a_setting_that_repeats_its_default_is_not_an_override() {

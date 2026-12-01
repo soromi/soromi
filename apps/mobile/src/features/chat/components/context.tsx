@@ -1,5 +1,4 @@
-import { contextPercent, isContextFilling } from '@soromi/core'
-import { useCallback, useState } from 'react'
+import { useCallback } from 'react'
 import { Alert, View } from 'react-native'
 
 //Components
@@ -17,21 +16,16 @@ import { getContextMessage } from '../helpers'
 //Services
 import { LinkService } from '@/services/link'
 
-//State
-import { useDaemonContextLimit } from '@/states/daemon/daemon.state.hook'
-
 //Type
 import type { ContextProps } from '../types'
 
 /**
- * A warning above the message box once the conversation fills most of the model's context window,
- * with the two ways out: compact it (summarise, to free space) or clear it (start over, after
- * asking). It can be put away; the agent compacts on its own when the window is full.
+ * The tray's warning once the conversation fills most of the model's context window, with the two
+ * ways out: compact it (summarise, to free space) or clear it (start over, after asking). It can be
+ * put away; the agent compacts on its own when the window is full.
  */
 export const ContextBanner = (props: ContextProps) => {
   const styles = useThemedStyles(makeStyles)
-  const limit = useDaemonContextLimit(props.agent, props.model)
-  const [dismissed, setDismissed] = useState(false)
   const session = props.session
 
   const handleCompact = useCallback(
@@ -58,52 +52,56 @@ export const ContextBanner = (props: ContextProps) => {
     [session],
   )
 
-  const handleDismiss = useCallback(() => setDismissed(true), [])
-
-  if (dismissed || props.tokens === null || !isContextFilling(props.tokens, limit)) return null
-
   return (
     <View style={styles.root}>
-      <View style={styles.banner}>
-        <View style={styles.head}>
-          <Text variant="bodySm" tone="body" style={styles.message}>
-            {getContextMessage(contextPercent(props.tokens, limit))}
-          </Text>
-          <IconButton icon="close" size="sm" label={CHAT.context.dismiss} onPress={handleDismiss} />
-        </View>
-        <View style={styles.actions}>
-          <Button
-            size="sm"
-            variant="warn"
-            label={CHAT.context.compact}
-            disabled={!props.enabled}
-            onPress={handleCompact}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            label={CHAT.context.clear}
-            disabled={!props.enabled}
-            onPress={handleClear}
-          />
-        </View>
+      <View style={styles.head}>
+        <View style={styles.dot} />
+        <Text variant="bodySm" tone="body" style={styles.message}>
+          {getContextMessage(props.percent)}
+        </Text>
+        <IconButton icon="close" size="sm" label={CHAT.context.dismiss} onPress={props.onDismiss} />
+      </View>
+      <View style={styles.actions}>
+        <Button
+          size="sm"
+          variant="warn"
+          label={CHAT.context.compact}
+          disabled={!props.enabled}
+          onPress={handleCompact}
+        />
+        <Button
+          size="sm"
+          variant="plain"
+          label={CHAT.context.clear}
+          disabled={!props.enabled}
+          onPress={handleClear}
+        />
       </View>
     </View>
   )
 }
 
 const makeStyles = defineStyles((theme) => ({
-  root: { paddingHorizontal: theme.spacing.sm2, paddingTop: theme.spacing.sm },
-  banner: {
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.sm2,
-    paddingVertical: theme.spacing.sm,
-    borderWidth: theme.borderWidth.hairline,
-    borderColor: theme.border.warn,
-    borderRadius: theme.borderRadius.lg,
-    backgroundColor: theme.surface.raised,
+  root: {
+    gap: theme.spacing.xs,
+    paddingLeft: theme.spacing.sm2,
+    paddingRight: theme.spacing.xs,
+    paddingVertical: theme.spacing.xs,
   },
-  head: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.spacing.sm },
+  head: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm2 },
+  dot: {
+    width: 9,
+    height: 9,
+    borderRadius: theme.borderRadius.round,
+    backgroundColor: theme.surface.warn,
+  },
   message: { flex: 1 },
-  actions: { flexDirection: 'row', gap: theme.spacing.sm },
+  // Under the message, in line with it rather than with the dot.
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+    paddingLeft: 9 + theme.spacing.sm2,
+    paddingBottom: theme.spacing.xs,
+  },
 }))

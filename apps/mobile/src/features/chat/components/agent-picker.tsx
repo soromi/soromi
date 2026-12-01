@@ -15,7 +15,11 @@ import { getSwitchMessage } from '../helpers'
 import { LinkService } from '@/services/link'
 
 //State
-import { useDaemonAccounts, useDaemonBindings } from '@/states/daemon/daemon.state.hook'
+import {
+  useDaemonAccounts,
+  useDaemonBindings,
+  useDaemonModels,
+} from '@/states/daemon/daemon.state.hook'
 
 //Type
 import type { AgentPickerProps } from '../types'
@@ -23,8 +27,9 @@ import type { AgentPickerProps } from '../types'
 /**
  * Which provider and account the chat runs under. When the workspace offers more than one (another
  * agent, or another of its accounts for this one) it also switches between them, after asking: the
- * chat restarts under the new one as a new conversation, since neither providers nor accounts
- * share a transcript.
+ * chat restarts under the new one. Under another agent that is a new conversation, since providers
+ * don't share a transcript; under another account of this one it carries on with the conversation
+ * when the agent can take it along (`carriesConversation`).
  */
 export const AgentPicker = (props: AgentPickerProps) => {
   const [open, setOpen] = useState(false)
@@ -32,6 +37,7 @@ export const AgentPicker = (props: AgentPickerProps) => {
   const profiles = useDaemonAccounts()
   const session = props.session
   const agent = props.agent
+  const models = useDaemonModels(agent)
 
   // Only the agents this workspace binds, as on the desktop: another provider is bound there first.
   const options = useMemo(
@@ -52,7 +58,8 @@ export const AgentPicker = (props: AgentPickerProps) => {
       const option = options.find((one) => agentOptionKey(one.agent, one.account) === value)
       if (!option || isCurrentAgent(option, agent, account)) return
 
-      Alert.alert(CHAT.agent.confirm.title, getSwitchMessage(option), [
+      const carries = option.agent === agent && (models?.carriesConversation ?? false)
+      Alert.alert(CHAT.agent.confirm.title, getSwitchMessage(option, carries), [
         { text: CHAT.agent.confirm.cancel, style: 'cancel' },
         {
           text: CHAT.agent.confirm.confirm,
@@ -67,7 +74,7 @@ export const AgentPicker = (props: AgentPickerProps) => {
         },
       ])
     },
-    [options, agent, account, session],
+    [options, agent, account, session, models],
   )
 
   return (

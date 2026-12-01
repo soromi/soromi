@@ -7,6 +7,7 @@ export const routes = {
   app: {
     sessions: '/',
     settings: '/settings',
+    about: '/about',
     /** Patterns: each is filled by a helper in the feature that links to it. */
     session: '/session/[id]',
     panel: '/session/[id]/panel',

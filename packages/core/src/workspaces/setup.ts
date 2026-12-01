@@ -81,21 +81,42 @@ export interface WorkspaceEdit {
   /** The accounts each agent is bound to, in order. */
   bindings: Record<string, string[]>
   instructions: string
+  /** Its color, `#rrggbb`; empty for none. Left out, the color is kept as it is. */
+  color?: string
 }
 
 /**
- * The message that saves a workspace's settings. A binding to an account that does not configure
- * its agent is left out: the form shows every agent with the default account, and saving any
- * change (a folder, the name) must not bind every provider to an account it cannot run under.
+ * The accounts an agent is saved bound to. The default account is the computer user's own login,
+ * so every agent can run under it; any other has to configure the agent. The form shows an agent
+ * the workspace does not bind with the default account alone, and that is left unbound, so saving
+ * any change (a folder, the name) never binds an agent nobody set up.
  */
+function savedBindings(
+  workspace: WorkspaceSummary,
+  agent: string,
+  ids: string[],
+  profiles: AccountProfile[],
+): string[] {
+  const runnable = ids.filter(
+    (id) =>
+      id === DEFAULT_ACCOUNT || profiles.find((p) => p.name === id)?.providers?.[agent] != null,
+  )
+  const unset =
+    runnable.length === 1 &&
+    runnable[0] === DEFAULT_ACCOUNT &&
+    !workspace.accounts.some((a) => a.agent === agent)
+  return unset ? [] : runnable
+}
+
+/** The message that saves a workspace's settings (see `savedBindings` for its accounts). */
 export function updateSpaceMessage(
   workspace: WorkspaceSummary,
   edit: WorkspaceEdit,
   profiles: AccountProfile[],
 ): ClientMessage {
-  const accounts: AgentAccount[] = Object.entries(edit.bindings)
-    .flatMap(([agent, ids]) => ids.map((id) => ({ id, agent })))
-    .filter((b) => profiles.find((p) => p.name === b.id)?.providers?.[b.agent] != null)
+  const accounts: AgentAccount[] = Object.entries(edit.bindings).flatMap(([agent, ids]) =>
+    savedBindings(workspace, agent, ids, profiles).map((id) => ({ id, agent })),
+  )
   const { root, folders } = deriveRootAndFolders(edit.folders)
   const name = edit.name.trim()
   return {
@@ -106,5 +127,6 @@ export function updateSpaceMessage(
     folders,
     root,
     instructions: edit.instructions.trim() || undefined,
+    color: edit.color,
   }
 }

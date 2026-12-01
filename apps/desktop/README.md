@@ -45,3 +45,35 @@ pnpm --filter @soromi/desktop make      # installers (zip/deb/rpm/squirrel)
 ```
 
 The release daemon and the gui dist are bundled into `Contents/Resources` (see `forge.config.ts`).
+
+## Build a release (signed and notarized)
+
+From the repository root:
+
+```bash
+pnpm build:desktop:mac                    # macOS: signed, notarized, checked, zipped
+pnpm build:desktop:linux [--arch x64|arm64|all]   # Linux: .deb and .rpm, built in Docker
+```
+
+`build:desktop:mac` (`scripts/build.mjs desktop mac`) builds the protocol types, then runs this
+package's `make`: the release daemon, the gui, and Forge, which signs every file of the app with the
+**Developer ID Application** certificate in the login keychain (`osxSign`) and notarizes it
+(`osxNotarize`). It then checks the result (`spctl -a -t exec -vvv` and `xcrun stapler validate`)
+and writes `out/release/Soromi-<version>-macos-arm64.zip` with its `.sha256` beside it. The app
+itself is at `apps/desktop/out/Soromi-darwin-arm64/Soromi.app`.
+
+- **Notarizing** uses `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID`
+  when they are set (CI), and otherwise the `soromi-notary` keychain profile, made once with
+  `xcrun notarytool store-credentials soromi-notary`. Without a Developer ID certificate the build
+  is made unsigned, and says so.
+- **It takes 10 to 15 minutes**, most of it signing: each of the app's files is signed with a
+  timestamp from Apple's server, then the zip waits for the notary service.
+- **"Failed to codesign your application with code: 1"**, with the check after it showing the
+  app still `Signature=adhoc`, has been intermittent: the same build signed on a second or third
+  try, with nothing changed. Try again first. To see which file and why, run the package's build
+  with the signer's log on:
+  `DEBUG='electron-osx-sign*' pnpm --filter @soromi/desktop make`. A quick check that the
+  certificate, keychain and timestamp server work is to sign a copy of any binary with
+  `codesign --force --options runtime --timestamp --sign "Developer ID Application: …" <file>`.
+- **Replacing an installed app**: quit Soromi with Cmd+Q first. The app starts its own daemon and
+  stops it on quit, so the new build's daemon only runs once the old app has fully quit.

@@ -148,14 +148,10 @@ fn from_task_frame(value: &Value) -> Option<TaskSignal> {
                 });
             }
             // It was sent to the background while it ran: it will outlast the call that started it.
-            (patch.get("is_backgrounded").and_then(Value::as_bool) == Some(true)).then_some(
-                TaskSignal::Running {
-                    task,
-                    tool,
-                    name: None,
-                    background: Some(true),
-                },
-            )
+            // The patch has no task type (a shell command past its timeout is sent there too), so
+            // this is not word that an agent is at work, only that a listed one carries on.
+            (patch.get("is_backgrounded").and_then(Value::as_bool) == Some(true))
+                .then_some(TaskSignal::Backgrounded { task })
         }
         "task_notification" => Some(TaskSignal::Ended {
             task,
@@ -373,7 +369,7 @@ mod tests {
         let backgrounded = r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"is_backgrounded":true}}"#;
         assert_eq!(
             task_signals(backgrounded),
-            vec![running("a1", None, None, Some(true))]
+            vec![TaskSignal::Backgrounded { task: "a1".into() }]
         );
 
         let done = r#"{"type":"system","subtype":"task_notification","task_id":"a1","tool_use_id":"t1","status":"completed","output_file":"/tmp/a1.output","summary":"Agent \"Map the popup\" finished"}"#;

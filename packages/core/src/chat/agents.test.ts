@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, test } from 'vitest'
 
 import { agentLabel, agentOptionsFor, isCurrentAgent, sessionAgentFor } from './agents'
 import { permissionLabel } from './permissions'
@@ -95,4 +95,24 @@ describe('sessionAgentFor', () => {
     })
     expect(sessionAgentFor([], [])).toEqual({ agent: 'claude', account: 'personal' })
   })
+})
+
+test('the default account is a real option beside a configured one, and on its own', () => {
+  const profiles = [
+    { name: 'Bookr2', providers: { claude: { configDir: '~/.soromi/accounts/Bookr2/claude' } } },
+  ]
+  const both = agentOptionsFor(
+    [
+      { id: 'personal', agent: 'claude' },
+      { id: 'Bookr2', agent: 'claude' },
+    ],
+    profiles,
+    false,
+  )
+  expect(both.map((o) => o.account)).toEqual(['personal', 'Bookr2'])
+  expect(
+    agentOptionsFor([{ id: 'personal', agent: 'claude' }], profiles, false).map((o) => o.account),
+  ).toEqual(['personal'])
+  // An account that configures nothing for the agent is still a phantom.
+  expect(agentOptionsFor([{ id: 'nobody', agent: 'claude' }], profiles, false)).toEqual([])
 })

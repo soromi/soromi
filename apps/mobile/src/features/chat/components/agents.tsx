@@ -26,7 +26,7 @@ import { LinkService } from '@/services/link'
 import type { AgentsProps } from '../types'
 
 /**
- * Above the message box while the agent has others working in the background: how many, a list of
+ * The tray's part while the agent has others working in the background: how many, a list of
  * them with how long each has run, and the way to stop the work. They often outlast the turn that
  * started them, so this stays up while the main agent says it is waiting.
  */
@@ -48,7 +48,7 @@ export const Agents = (props: AgentsProps) => {
   if (!agents || count === 0) return null
 
   return (
-    <View style={styles.root}>
+    <View>
       <View style={styles.bar}>
         <StatusDot status="thinking" />
         <Text variant="bodySmSemiBold" numberOfLines={1} style={styles.label}>
@@ -80,26 +80,18 @@ export const Agents = (props: AgentsProps) => {
 }
 
 const makeStyles = defineStyles((theme) => ({
-  root: {
-    gap: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.sm2,
-    paddingTop: theme.spacing.sm,
-  },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.sm2,
-    paddingHorizontal: theme.spacing.sm2,
-    paddingVertical: theme.spacing.sm,
-    borderWidth: theme.borderWidth.hairline,
-    borderColor: theme.border.default,
-    borderRadius: theme.borderRadius.lg,
+    paddingLeft: theme.spacing.sm2,
+    paddingRight: theme.spacing.xs,
+    paddingVertical: theme.spacing.xs,
   },
   label: { flex: 1 },
   list: {
     paddingHorizontal: theme.spacing.sm2,
-    borderWidth: theme.borderWidth.hairline,
-    borderColor: theme.border.default,
-    borderRadius: theme.borderRadius.lg,
+    borderTopWidth: theme.borderWidth.hairline,
+    borderTopColor: theme.border.subtle,
   },
 }))

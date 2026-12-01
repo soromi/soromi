@@ -28,8 +28,35 @@ export function applyServerMessage(client: ClientState, message: ServerMessage):
     case 'model-catalog':
       client.setModels(normalizeModelCatalog(message.catalog))
       break
+    case 'models-refreshed':
+      client.setModelsRefresh({ running: false, failed: message.failed })
+      break
     case 'provider-status':
       client.setProviderStatus(message.provider, message.configDir, message.loggedIn)
+      break
+    case 'sign-in':
+      client.setSignIn(message.provider, message.configDir, message.step)
+      break
+    case 'browser':
+      client.setBrowser(message.status)
+      break
+    case 'review-template':
+      client.setReviewTemplate(message.template ?? null)
+      break
+    case 'local-ports':
+      client.setLocalPorts(message.ports)
+      break
+    case 'browser-state':
+      client.setBrowserPage(message.tab, {
+        url: message.url,
+        title: message.title,
+        loading: message.loading,
+        canGoBack: message.canGoBack,
+        canGoForward: message.canGoForward,
+      })
+      break
+    case 'browser-failed':
+      client.setBrowserFailure(message.tab, message.message)
       break
     case 'session-updated':
       client.updateSession(message.workspace, message.status, message.session)

@@ -9,11 +9,13 @@ import {
 } from 'react'
 
 //Components
-import type { AgentOption } from './agent-select'
+import type { AgentOption } from '@soromi/core'
 import { AgentsPanel } from './agents-panel'
 import { Approval } from './approval'
 import { ChatRow } from './chat-row'
 import { Composer } from './composer'
+import { DotField, WORKING_FIELD } from './dot-field'
+import { ComposerTray } from './composer-tray'
 import { ContextBanner } from './context-banner'
 import { QueuePanel } from './queue-panel'
 import { StreamingTail } from './streaming-tail'
@@ -56,6 +58,9 @@ export interface ChatViewProps {
   placeholder?: string
   /** Shown centered when there are no events yet. Omit to render nothing. */
   emptyLabel?: string
+  /** A color (`#rrggbb`) for the field of dots behind the empty state: the workspace's. Omit for
+   * a plain one. */
+  emptyAccent?: string
   /** Sends a follow-up (with any pasted/attached files). The app decides the transport (terminal
    * input vs. a chat turn). */
   onSend: (text: string, files?: ChatFile[]) => void
@@ -78,7 +83,7 @@ export interface ChatViewProps {
   /** Tool calls awaiting the user's allow/deny (headless chat permission prompts). */
   approvals?: ToolApproval[]
   /** Answers an approval by its id. */
-  onApproval?: (id: string, allow: boolean) => void
+  onApproval?: (id: string, allow: boolean, values?: Record<string, string>) => void
   /** The session's current permission mode, for the composer dropdown. */
   permissionMode?: PermissionMode
   /** Changes the permission mode. */
@@ -97,6 +102,8 @@ export interface ChatViewProps {
   agent?: string
   agentOptions?: AgentOption[]
   onAgent?: (agent: string, account?: string) => void
+  /** Hands the conversation over to another of the workspace's accounts for the same agent. */
+  onHandOver?: (account: string, keep: boolean) => void
   /** Context-window usage: current tokens and the model's limit, for the "context filling up" banner. */
   contextTokens?: number | null
   contextLimit?: number
@@ -127,6 +134,7 @@ export function ChatView({
   disabled = false,
   placeholder = 'Reply to the agent…',
   emptyLabel,
+  emptyAccent,
   onSend,
   onQueue,
   queued,
@@ -148,6 +156,7 @@ export function ChatView({
   agent,
   agentOptions,
   onAgent,
+  onHandOver,
   contextTokens,
   contextLimit = 200_000,
   onCommand,
@@ -263,10 +272,17 @@ export function ChatView({
         }
       }}
     >
+      {/* Behind the scroll area (which is positioned, so it paints over this) while nothing has
+          been said: a field of dots in the workspace's color, as a new chat's welcome. */}
+      {rows.length === 0 && !working && emptyLabel && emptyAccent && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <DotField color={emptyAccent} />
+        </div>
+      )}
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden [-webkit-overflow-scrolling:touch]"
+        className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden [-webkit-overflow-scrolling:touch]"
       >
         {/* A centered reading column, so lines don't stretch edge-to-edge on a wide
             window. The scroll container stays full width so the scrollbar sits at the window edge.
@@ -304,59 +320,70 @@ export function ChatView({
             <Approval
               key={approval.id}
               approval={approval}
-              onAllow={() => onApproval?.(approval.id, true)}
+              onAllow={(values) => onApproval?.(approval.id, true, values)}
               onDeny={() => onApproval?.(approval.id, false)}
             />
           ))}
         </div>
       </div>
-      <div className="mx-auto w-full max-w-3xl px-4 pt-1 pb-3">
-        {contextTokens != null && runCommand && (
-          <ContextBanner
-            tokens={contextTokens}
-            limit={contextLimit}
-            busy={commandPending !== null}
-            pending={commandPending}
-            onCompact={() => runCommand('/compact')}
-            onClear={() => runCommand('/clear')}
-          />
+      <div className="relative">
+        {/* While the agent works, amber dots rise behind the composer and breathe with it. */}
+        {working && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-5 bottom-0">
+            <DotField color="var(--soromi-amber)" {...WORKING_FIELD} />
+          </div>
         )}
-        <AgentsPanel subagents={subagents ?? []} onStop={onStop} onOpen={onOpenAgent} />
-        {onUnqueue && (
-          <QueuePanel
-            queued={queued ?? []}
-            paused={queuePaused}
-            disabled={disabled}
-            onUnqueue={onUnqueue}
+        <div className="relative mx-auto w-full max-w-3xl px-4 pt-1 pb-3">
+          <ComposerTray>
+            {contextTokens != null && runCommand && (
+              <ContextBanner
+                tokens={contextTokens}
+                limit={contextLimit}
+                busy={commandPending !== null}
+                pending={commandPending}
+                onCompact={() => runCommand('/compact')}
+                onClear={() => runCommand('/clear')}
+              />
+            )}
+            <AgentsPanel subagents={subagents ?? []} onStop={onStop} onOpen={onOpenAgent} />
+            {onUnqueue && (
+              <QueuePanel
+                queued={queued ?? []}
+                paused={queuePaused}
+                disabled={disabled}
+                onUnqueue={onUnqueue}
+              />
+            )}
+          </ComposerTray>
+          <Composer
+            disabled={disabled || commandPending !== null}
+            disabledLabel={
+              commandPending === '/compact'
+                ? 'Compacting…'
+                : commandPending === '/clear'
+                  ? 'Clearing…'
+                  : undefined
+            }
+            working={working}
+            placeholder={placeholder}
+            onSend={onSend}
+            onQueue={onQueue}
+            onStop={onStop}
+            commands={commands ?? []}
+            permissionMode={permissionMode}
+            onPermissionMode={onPermissionMode}
+            model={model}
+            effort={effort}
+            onModel={onModel}
+            account={account}
+            accountIcon={accountIcon}
+            agent={agent}
+            agentOptions={agentOptions}
+            onAgent={onAgent}
+            onHandOver={onHandOver}
+            draftKey={draftKey}
           />
-        )}
-        <Composer
-          disabled={disabled || commandPending !== null}
-          disabledLabel={
-            commandPending === '/compact'
-              ? 'Compacting…'
-              : commandPending === '/clear'
-                ? 'Clearing…'
-                : undefined
-          }
-          working={working}
-          placeholder={placeholder}
-          onSend={onSend}
-          onQueue={onQueue}
-          onStop={onStop}
-          commands={commands ?? []}
-          permissionMode={permissionMode}
-          onPermissionMode={onPermissionMode}
-          model={model}
-          effort={effort}
-          onModel={onModel}
-          account={account}
-          accountIcon={accountIcon}
-          agent={agent}
-          agentOptions={agentOptions}
-          onAgent={onAgent}
-          draftKey={draftKey}
-        />
+        </div>
       </div>
     </div>
   )

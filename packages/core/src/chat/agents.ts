@@ -24,15 +24,22 @@ const LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', grok:
 /** The provider's display name (e.g. `claude` -> `Claude`). */
 export const agentLabel = (agent: string) => LABELS[agent] ?? agent
 
-/** Whether an account profile actually configures a provider (so an agent can really run under it). */
+/** The account an agent runs under when none was set up: the computer user's own login, which
+ * every agent can run under and no profile needs to name. */
+const FALLBACK_ACCOUNT = 'personal'
+
+/** Whether an agent can really run under an account: the default one always, any other when its
+ * profile configures the provider. */
 const accountHasProvider = (profiles: AccountProfile[], account: string, agent: string) =>
+  account === FALLBACK_ACCOUNT ||
   profiles.find((p) => p.name === account)?.providers?.[agent] != null
 
 /**
  * The agents a workspace can run, one option per account: its bindings come first, in their order
  * (a provider's first is the one its tabs follow), but only the *real* ones: a binding whose
  * account doesn't exist or doesn't configure that provider is a phantom (workspace settings used to
- * bind every provider to a default account) and is dropped. With `includeUnbound`, providers the
+ * bind every provider to a default account) and is dropped. The default account is always real:
+ * it runs the agent under the computer user's own login. With `includeUnbound`, providers the
  * user has an account for but hasn't bound here are appended (binding that account when picked).
  * Drives the composer's agent switcher and the "New session" menu.
  *
@@ -94,7 +101,6 @@ export interface SessionAgent {
 /** The provider a new session falls back to in a workspace that binds no agent at all. */
 const FALLBACK_AGENT = 'claude'
 /** The account bound when no profile configures the agent. */
-const FALLBACK_ACCOUNT = 'personal'
 
 /**
  * What a new session in a workspace runs under: the agent picked (when the workspace offers more

@@ -2,13 +2,45 @@ import { create } from 'zustand'
 
 //Packages
 import { repoKey } from '@soromi/client'
-import type { WorkspaceInfo } from '@soromi/client'
+import type { SeenSessions, WorkspaceInfo } from '@soromi/client'
 
 //Types
-import type { DirEntry, GitStatusInfo } from '@soromi/protocol'
+import type {
+  DirEntry,
+  GitStatusInfo,
+  PullRequestDetail,
+  PullRequestSummary,
+} from '@soromi/protocol'
 
 /** Which view the contextual sidebar shows. */
-export type SidebarMode = 'files' | 'skills' | 'git' | 'terminal'
+export type SidebarMode = 'files' | 'skills' | 'git' | 'review' | 'terminal' | 'browser'
+/** The Explorer's views, in the order its tabs are offered. */
+export const SIDEBAR_MODES: SidebarMode[] = [
+  'files',
+  'skills',
+  'git',
+  'review',
+  'terminal',
+  'browser',
+]
+
+/** A repository's pull requests as the daemon last told them (`pull-requests`), or why none. */
+export interface PullsState {
+  /** The repository, as `owner/name`, once known. */
+  repo?: string
+  /** Who the GitHub CLI is signed in as. */
+  viewer?: string
+  pulls: PullRequestSummary[]
+  error?: string
+  /** When they came, in Unix seconds. */
+  fetchedAt: number
+}
+
+/** One pull request in full (`pull-request`), or why it could not be fetched. */
+export interface PullDetailState {
+  detail?: PullRequestDetail
+  error?: string
+}
 
 export interface FileContent {
   content: string
@@ -20,8 +52,9 @@ export interface FileContent {
 
 /** The sidebar's resizable width, clamped and remembered across sessions. */
 const SIDEBAR_WIDTH_KEY = 'soromi.sidebarWidth'
-const DEFAULT_SIDEBAR_WIDTH = 290
-const MIN_SIDEBAR_WIDTH = 240
+const DEFAULT_SIDEBAR_WIDTH = 332
+// The rail (58px) and a pane wide enough for a session's name and its reason line.
+const MIN_SIDEBAR_WIDTH = 280
 const MAX_SIDEBAR_WIDTH = 640
 const clampSidebarWidth = (width: number) =>
   Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)))
@@ -50,6 +83,35 @@ const readExplorerWidth = (): number => {
   }
 }
 
+/** The docked file / diff panel's width, once the person has dragged its edge; until then it takes
+ * a share of the content area (see `DockedPanel`). */
+const DOCK_WIDTH_KEY = 'soromi.dockWidth'
+export const MIN_DOCK_WIDTH = 440
+const readDockWidth = (): number | null => {
+  try {
+    const stored = Number(localStorage.getItem(DOCK_WIDTH_KEY))
+    return stored >= MIN_DOCK_WIDTH ? Math.round(stored) : null
+  } catch {
+    return null
+  }
+}
+
+/** The Explorer's width on the Browser tab, kept apart: a page wants far more than a file tree. */
+const BROWSER_WIDTH_KEY = 'soromi.browserWidth'
+const DEFAULT_BROWSER_WIDTH = 640
+const MIN_BROWSER_WIDTH = 320
+const MAX_BROWSER_WIDTH = 1400
+const clampBrowserWidth = (width: number) =>
+  Math.max(MIN_BROWSER_WIDTH, Math.min(MAX_BROWSER_WIDTH, Math.round(width)))
+const readBrowserWidth = (): number => {
+  try {
+    const stored = Number(localStorage.getItem(BROWSER_WIDTH_KEY))
+    return stored ? clampBrowserWidth(stored) : DEFAULT_BROWSER_WIDTH
+  } catch {
+    return DEFAULT_BROWSER_WIDTH
+  }
+}
+
 const EXPLORER_OPEN_KEY = 'soromi.explorerOpen'
 const readExplorerOpen = (): boolean => {
   try {
@@ -59,22 +121,58 @@ const readExplorerOpen = (): boolean => {
   }
 }
 
-/** User-chosen avatar-square color per workspace (kept locally; `none` = no fill). */
-const WS_COLORS_KEY = 'soromi.wsColors'
-export const WS_COLOR_PALETTE = ['#35c07a', '#6b93d6', '#d97757', '#c9a13b', '#a882d5', 'none']
-const readWsColors = (): Record<string, string> => {
-  try {
-    const raw = localStorage.getItem(WS_COLORS_KEY)
-    return raw ? JSON.parse(raw) : {}
-  } catch {
-    return {}
-  }
+/** The Explorer's open tabs per workspace, remembered; Files is always among them. */
+const EXPLORER_TABS_KEY = 'soromi.explorerTabs'
+const tabsOf = (value: unknown): SidebarMode[] | null => {
+  if (!Array.isArray(value)) return null
+  const tabs = SIDEBAR_MODES.filter((mode) => value.includes(mode))
+  return tabs.includes('files') ? tabs : ['files', ...tabs]
 }
-const writeWsColors = (colors: Record<string, string>): void => {
+const readExplorerTabs = (): Record<string, SidebarMode[]> => {
   try {
-    localStorage.setItem(WS_COLORS_KEY, JSON.stringify(colors))
+    const stored: unknown = JSON.parse(localStorage.getItem(EXPLORER_TABS_KEY) ?? 'null')
+    // An earlier build kept one list for every workspace; that one starts over.
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      const out: Record<string, SidebarMode[]> = {}
+      for (const [name, value] of Object.entries(stored as Record<string, unknown>)) {
+        const tabs = tabsOf(value)
+        if (tabs) out[name] = tabs
+      }
+      return out
+    }
+  } catch {}
+  return {}
+}
+const writeExplorerTabs = (tabs: Record<string, SidebarMode[]>): void => {
+  try {
+    localStorage.setItem(EXPLORER_TABS_KEY, JSON.stringify(tabs))
   } catch {}
 }
+/** The view each workspace's Explorer was last on, remembered. */
+const EXPLORER_MODES_KEY = 'soromi.explorerModes'
+const readExplorerModes = (): Record<string, SidebarMode> => {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(EXPLORER_MODES_KEY) ?? 'null')
+    if (stored && typeof stored === 'object') {
+      const out: Record<string, SidebarMode> = {}
+      for (const [name, value] of Object.entries(stored as Record<string, unknown>)) {
+        if (SIDEBAR_MODES.includes(value as SidebarMode)) out[name] = value as SidebarMode
+      }
+      return out
+    }
+  } catch {}
+  return {}
+}
+const writeExplorerModes = (modes: Record<string, SidebarMode>): void => {
+  try {
+    localStorage.setItem(EXPLORER_MODES_KEY, JSON.stringify(modes))
+  } catch {}
+}
+/** The tabs a workspace starts with. One array, so a selector returning it stays the same. */
+export const FILES_ONLY: SidebarMode[] = ['files']
+/** `tabs` with `mode` among them, in the offered order. */
+const withTab = (tabs: SidebarMode[], mode: SidebarMode): SidebarMode[] =>
+  tabs.includes(mode) ? tabs : SIDEBAR_MODES.filter((one) => one === mode || tabs.includes(one))
 
 /** Light/dark appearance, remembered across sessions (applied as a `so-light` root class). */
 export type Theme = 'dark' | 'light'
@@ -106,6 +204,37 @@ const writeActiveWorkspace = (name: string | null): void => {
     if (name === null) localStorage.removeItem(ACTIVE_WORKSPACE_KEY)
     else localStorage.setItem(ACTIVE_WORKSPACE_KEY, name)
   } catch {}
+}
+
+/** When this window last had each session in view, remembered across launches: what a session
+ * did since is news to it ("Needs you", a finished dot). */
+const SEEN_KEY = 'soromi.seenSessions'
+const readSeen = (): SeenSessions => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '{}')
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+const writeSeen = (seen: SeenSessions): void => {
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seen))
+  } catch {}
+}
+const nowSeconds = () => Math.floor(Date.now() / 1000)
+
+/** `seen` against a fresh session list: a session met for the first time counts as seen now (what
+ * it did before is not news), and closed ones are forgotten. The same object when nothing changed. */
+function reconcileSeen(workspaces: WorkspaceInfo[], seen: SeenSessions): SeenSessions {
+  const ids = workspaces.flatMap((w) => w.sessions.map((s) => s.id))
+  // An empty list says nothing about what was closed (nothing is known yet): keep what is held.
+  if (ids.length === 0) return seen
+  const now = nowSeconds()
+  const next: SeenSessions = {}
+  for (const id of ids) next[id] = seen[id] ?? now
+  const same = ids.length === Object.keys(seen).length && ids.every((id) => seen[id] !== undefined)
+  return same ? seen : next
 }
 
 /** Ensures each workspace keeps a valid active session, defaulting to its first tab. */
@@ -186,10 +315,25 @@ interface UiState {
   gitFolder: Record<string, string>
   /** The folders of each workspace that are repositories, as the daemon last listed them. */
   gitRepos: Record<string, string[]>
+  /** Pull requests per repository, by `repoKey(workspace, folder)`. */
+  pulls: Record<string, PullsState>
+  /** Pull requests in full, by `repoKey(workspace, folder)#number`. */
+  pullDetails: Record<string, PullDetailState>
+  /** A first message for the session about to be opened in a workspace, by workspace name: put
+   * in its composer when the daemon says which session it is, not sent. Forgotten if no session
+   * opens soon. */
+  pendingDrafts: Record<string, { text: string; at: number }>
   /** The shell this window shows in each workspace's Terminal tab. The list itself is the daemon's
    * (`workspace.shells`), the same on every device; which one is in front is this window's own. */
   activeShell: Record<string, string>
+  /** The Browser tab in front, per workspace: this window's own, as the terminal's is. */
+  activeBrowserTab: Record<string, string>
   sidebarMode: SidebarMode
+  /** The Explorer's open tabs per workspace, in the order they are offered; Files is always
+   * open. A workspace not in it has Files alone. */
+  explorerTabs: Record<string, SidebarMode[]>
+  /** The view each workspace's Explorer is on; `sidebarMode` is the active workspace's. */
+  sidebarModes: Record<string, SidebarMode>
   /** Light/dark appearance (persisted; applied as a `so-light` root class). */
   theme: Theme
   /** The left (workspaces) sidebar width in px (draggable, persisted). */
@@ -197,12 +341,16 @@ interface UiState {
   /** The right Explorer panel: whether it's open, and its width in px (both persisted). */
   explorerOpen: boolean
   explorerWidth: number
-  /** User-chosen avatar-square color per workspace (persisted locally). */
-  wsColors: Record<string, string>
+  /** The docked file / diff panel's width in px, once dragged; `null` for its default share. */
+  dockWidth: number | null
+  browserWidth: number
   /** Workspaces that finished while you weren't looking at them (per-viewer "needs review"). */
   needsReview: Record<string, boolean>
   /** Last-seen aggregate status per workspace, to detect the transition into "finished". */
   lastStatus: Record<string, string>
+  /** When this window last had each session in view (persisted): a turn that ended since then
+   * makes it "finished" and lists it under "Needs you". */
+  seen: SeenSessions
   notice: string | null
   error: string | null
   select: (name: string) => void
@@ -210,6 +358,8 @@ interface UiState {
    * not the active one needs review; opening it (via `select`) clears it. */
   applyStatuses: (workspaces: WorkspaceInfo[]) => void
   selectSession: (workspace: string, session: string) => void
+  /** Marks sessions seen now, or at their latest change if that is later (another clock). */
+  markSeen: (sessions: { id: string; updated?: number }[]) => void
   /** Re-derive active workspace/tab against a fresh workspace list from the daemon. */
   reconcile: (workspaces: WorkspaceInfo[]) => void
   openFile: (workspace: string, path: string) => void
@@ -218,6 +368,25 @@ interface UiState {
   /** Open a file's git diff in the docked panel (patch fetched, then filled by `setDiffPatch`). */
   openDiff: (workspace: string, folder: string, path: string, staged: boolean) => void
   setGitStatus: (workspace: string, folder: string, status: GitStatusInfo, repos: string[]) => void
+  setPullRequests: (
+    workspace: string,
+    folder: string,
+    pulls: PullRequestSummary[],
+    repo?: string,
+    viewer?: string,
+    error?: string,
+  ) => void
+  setPullRequest: (
+    workspace: string,
+    folder: string,
+    number: number,
+    detail?: PullRequestDetail,
+    error?: string,
+  ) => void
+  /** Keeps `text` for the next session opened in `workspace` (see `pendingDrafts`). */
+  setPendingDraft: (workspace: string, text: string) => void
+  /** The text kept for a session now opened in `workspace`, if one was and it is recent. */
+  takePendingDraft: (workspace: string) => string | null
   /** Shows another of the workspace's repositories in the Git tab. */
   selectGitFolder: (workspace: string, folder: string) => void
   setDiffPatch: (
@@ -230,6 +399,7 @@ interface UiState {
   ) => void
   /** Add a shell terminal rooted at `folder` and make it active; returns its new PTY id. */
   selectShell: (workspace: string, id: string) => void
+  selectBrowserTab: (workspace: string, id: string) => void
   openCreateSpace: () => void
   openSettings: () => void
   openWorkspaceSettings: (workspace: string) => void
@@ -244,18 +414,22 @@ interface UiState {
   /** Forgets a path that was moved to the Trash: its parent re-lists, and its open file closes. */
   pathTrashed: (workspace: string, path: string) => void
   toggleTreeNode: (workspace: string, path: string) => void
+  /** Shows a view, opening its tab if it is not open. */
   setSidebarMode: (mode: SidebarMode) => void
+  /** Closes a tab; Files stays. Closing the one on screen shows Files. */
+  closeExplorerTab: (mode: SidebarMode) => void
   setTheme: (theme: Theme) => void
   toggleTheme: () => void
   setSidebarWidth: (width: number) => void
   setExplorerOpen: (open: boolean) => void
   setExplorerWidth: (width: number) => void
-  setWorkspaceColor: (name: string, color: string) => void
+  setDockWidth: (width: number) => void
+  setBrowserWidth: (width: number) => void
   setNotice: (notice: string | null) => void
   setError: (error: string | null) => void
 }
 
-export const useAppStore = create<UiState>()((set) => ({
+export const useAppStore = create<UiState>()((set, get) => ({
   active: readActiveWorkspace(),
   activeSession: {},
   overlays: [],
@@ -264,22 +438,37 @@ export const useAppStore = create<UiState>()((set) => ({
   gitStatus: {},
   gitFolder: {},
   gitRepos: {},
+  pulls: {},
+  pullDetails: {},
+  pendingDrafts: {},
   activeShell: {},
-  sidebarMode: 'files',
+  activeBrowserTab: {},
+  sidebarMode: readExplorerModes()[readActiveWorkspace() ?? ''] ?? 'files',
+  explorerTabs: readExplorerTabs(),
+  sidebarModes: readExplorerModes(),
   theme: readTheme(),
   sidebarWidth: readSidebarWidth(),
   explorerOpen: readExplorerOpen(),
   explorerWidth: readExplorerWidth(),
-  wsColors: readWsColors(),
+  dockWidth: readDockWidth(),
+  browserWidth: readBrowserWidth(),
   needsReview: {},
   lastStatus: {},
+  seen: readSeen(),
   notice: null,
   error: null,
   select: (name) =>
     set((state) => {
       writeActiveWorkspace(name)
       const { [name]: _seen, ...needsReview } = state.needsReview
-      return { active: name, error: null, overlays: [], needsReview }
+      return {
+        active: name,
+        error: null,
+        overlays: [],
+        needsReview,
+        // Each workspace keeps its own Explorer view.
+        sidebarMode: state.sidebarModes[name] ?? 'files',
+      }
     }),
   applyStatuses: (workspaces) =>
     set((state) => {
@@ -305,17 +494,33 @@ export const useAppStore = create<UiState>()((set) => ({
     }),
   selectSession: (workspace, session) =>
     set((state) => ({ activeSession: { ...state.activeSession, [workspace]: session } })),
+  markSeen: (sessions) =>
+    set((state) => {
+      const now = nowSeconds()
+      let seen = state.seen
+      for (const { id, updated } of sessions) {
+        const at = Math.max(now, updated ?? 0)
+        if ((seen[id] ?? 0) >= at) continue
+        if (seen === state.seen) seen = { ...state.seen }
+        seen[id] = at
+      }
+      if (seen === state.seen) return state
+      writeSeen(seen)
+      return { seen }
+    }),
   reconcile: (workspaces) =>
     set((state) => {
       const activeSession = reconcileActiveSession(workspaces, state.activeSession)
+      const seen = reconcileSeen(workspaces, state.seen)
+      if (seen !== state.seen) writeSeen(seen)
       // Keep the restored/selected workspace if it still exists; otherwise fall back to the first.
       const stillActive = state.active !== null && workspaces.some((w) => w.name === state.active)
-      if (stillActive) return { activeSession }
+      if (stillActive) return { activeSession, seen }
 
       const next = workspaces[0]?.name ?? null
       writeActiveWorkspace(next)
 
-      return { activeSession, active: next, overlays: [] }
+      return { activeSession, seen, active: next, overlays: [] }
     }),
   openFile: (workspace, path) =>
     set((state) => {
@@ -361,6 +566,40 @@ export const useAppStore = create<UiState>()((set) => ({
           : [...state.overlays, entry]
       return { overlays }
     }),
+  setPullRequests: (workspace, folder, pulls, repo, viewer, error) =>
+    set((state) => ({
+      pulls: {
+        ...state.pulls,
+        [repoKey(workspace, folder)]: {
+          repo,
+          viewer,
+          pulls,
+          error,
+          fetchedAt: Math.floor(Date.now() / 1000),
+        },
+      },
+    })),
+  setPullRequest: (workspace, folder, number, detail, error) =>
+    set((state) => ({
+      pullDetails: {
+        ...state.pullDetails,
+        [`${repoKey(workspace, folder)}#${number}`]: { detail, error },
+      },
+    })),
+  setPendingDraft: (workspace, text) =>
+    set((state) => ({
+      pendingDrafts: { ...state.pendingDrafts, [workspace]: { text, at: Date.now() } },
+    })),
+  takePendingDraft: (workspace) => {
+    const pending = get().pendingDrafts[workspace]
+    if (!pending) return null
+    set((state) => {
+      const { [workspace]: _taken, ...pendingDrafts } = state.pendingDrafts
+      return { pendingDrafts }
+    })
+    // A session that took longer than this to open is not the one the draft was for.
+    return Date.now() - pending.at < 15_000 ? pending.text : null
+  },
   setGitStatus: (workspace, folder, status, repos) =>
     set((state) => ({
       gitStatus: { ...state.gitStatus, [repoKey(workspace, folder)]: status },
@@ -370,6 +609,8 @@ export const useAppStore = create<UiState>()((set) => ({
     set((state) => ({ gitFolder: { ...state.gitFolder, [workspace]: folder } })),
   selectShell: (workspace, id) =>
     set((state) => ({ activeShell: { ...state.activeShell, [workspace]: id } })),
+  selectBrowserTab: (workspace, id) =>
+    set((state) => ({ activeBrowserTab: { ...state.activeBrowserTab, [workspace]: id } })),
   setDiffPatch: (workspace, folder, path, staged, patch, truncated) =>
     set((state) => ({
       overlays: state.overlays.map((o) =>
@@ -480,7 +721,30 @@ export const useAppStore = create<UiState>()((set) => ({
         },
       }
     }),
-  setSidebarMode: (sidebarMode) => set({ sidebarMode }),
+  setSidebarMode: (sidebarMode) =>
+    set((state) => {
+      const name = state.active ?? ''
+      const open = state.explorerTabs[name] ?? FILES_ONLY
+      const tabs = withTab(open, sidebarMode)
+      const explorerTabs =
+        tabs === open ? state.explorerTabs : { ...state.explorerTabs, [name]: tabs }
+      if (explorerTabs !== state.explorerTabs) writeExplorerTabs(explorerTabs)
+      const sidebarModes = { ...state.sidebarModes, [name]: sidebarMode }
+      writeExplorerModes(sidebarModes)
+      return { sidebarMode, explorerTabs, sidebarModes }
+    }),
+  closeExplorerTab: (mode) =>
+    set((state) => {
+      const name = state.active ?? ''
+      const open = state.explorerTabs[name] ?? FILES_ONLY
+      if (mode === 'files' || !open.includes(mode)) return state
+      const explorerTabs = { ...state.explorerTabs, [name]: open.filter((one) => one !== mode) }
+      writeExplorerTabs(explorerTabs)
+      if (state.sidebarMode !== mode) return { explorerTabs }
+      const sidebarModes = { ...state.sidebarModes, [name]: 'files' as SidebarMode }
+      writeExplorerModes(sidebarModes)
+      return { explorerTabs, sidebarMode: 'files', sidebarModes }
+    }),
   setTheme: (theme) => {
     writeTheme(theme)
     set({ theme })
@@ -504,6 +768,22 @@ export const useAppStore = create<UiState>()((set) => ({
     } catch {}
     set({ explorerOpen })
   },
+  setBrowserWidth: (width) => {
+    const browserWidth = clampBrowserWidth(width)
+    try {
+      localStorage.setItem(BROWSER_WIDTH_KEY, String(browserWidth))
+    } catch {
+      // Not kept: it still applies until the app closes.
+    }
+    set({ browserWidth })
+  },
+  setDockWidth: (width) => {
+    const dockWidth = Math.max(MIN_DOCK_WIDTH, Math.round(width))
+    try {
+      localStorage.setItem(DOCK_WIDTH_KEY, String(dockWidth))
+    } catch {}
+    set({ dockWidth })
+  },
   setExplorerWidth: (width) => {
     const explorerWidth = clampExplorerWidth(width)
     try {
@@ -511,12 +791,6 @@ export const useAppStore = create<UiState>()((set) => ({
     } catch {}
     set({ explorerWidth })
   },
-  setWorkspaceColor: (name, color) =>
-    set((state) => {
-      const wsColors = { ...state.wsColors, [name]: color }
-      writeWsColors(wsColors)
-      return { wsColors }
-    }),
   setNotice: (notice) => set({ notice }),
   setError: (error) => set({ error }),
 }))

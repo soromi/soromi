@@ -46,3 +46,15 @@ export function WarningIcon() {
     </svg>
   )
 }
+
+export function PaletteIcon() {
+  return (
+    <svg {...props} aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="8.5" cy="10" r="1.2" />
+      <circle cx="12.5" cy="7.5" r="1.2" />
+      <circle cx="16" cy="10.5" r="1.2" />
+      <path d="M12 21a3 3 0 0 1-3-3 2 2 0 0 1 2-2h2a3 3 0 0 0 3-3" />
+    </svg>
+  )
+}

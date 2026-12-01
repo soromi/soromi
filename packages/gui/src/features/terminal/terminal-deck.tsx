@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 //Packages
-import { TakeoverBar, TerminalSurface, useClientStore } from '@soromi/client'
+import { TakeoverBar, TerminalSurface, sessionLabel, useClientStore } from '@soromi/client'
 
 //Store
 import { useAppStore } from '@/stores/app-store'
@@ -18,7 +18,6 @@ import { ProviderIcon } from '@/shared/provider-icon'
 
 //Types
 import type { Transport } from '@soromi/client'
-import type { SessionSummary } from '@soromi/protocol'
 import type { SidebarMode } from '@/stores/app-store'
 
 /**
@@ -37,6 +36,7 @@ export function TerminalDeck({ transport }: { transport: Transport }) {
       setSidebarMode: s.setSidebarMode,
     })),
   )
+  const markSeen = useAppStore((s) => s.markSeen)
   const terminalColors = terminalTheme(useAppStore((s) => s.theme))
   const openExplorer = (mode: SidebarMode) => {
     setSidebarMode(mode)
@@ -61,6 +61,16 @@ export function TerminalDeck({ transport }: { transport: Transport }) {
     setVisited((prev) => (prev.includes(currentSession) ? prev : [...prev, currentSession]))
   }, [currentSession])
 
+  // The session in view is seen: as it comes into view, each time it changes while there, and as
+  // it leaves. A turn that ends while it is on screen is not news later ("Needs you" skips it).
+  const seenId = session?.id
+  const seenUpdated = session?.updated
+  useEffect(() => {
+    if (!seenId) return
+    markSeen([{ id: seenId, updated: seenUpdated }])
+    return () => markSeen([{ id: seenId, updated: seenUpdated }])
+  }, [seenId, seenUpdated, markSeen])
+
   // Drop panes whose session no longer exists (closed sessions, removed spaces).
   useEffect(() => {
     const live = new Set(workspaces.flatMap((w) => w.sessions.map((s) => s.id)))
@@ -84,7 +94,7 @@ export function TerminalDeck({ transport }: { transport: Transport }) {
                   <ProviderIcon provider={session.agent} size={15} />
                 </span>
                 <span className="overflow-hidden text-ellipsis whitespace-nowrap font-medium text-[13px] text-[var(--soromi-text)]">
-                  {displayLabel(session, sessions)}
+                  {sessionLabel(session, sessions)}
                 </span>
               </>
             ) : (
@@ -131,12 +141,4 @@ export function TerminalDeck({ transport }: { transport: Transport }) {
       </div>
     </div>
   )
-}
-
-/** A session's display name: its custom title, or the account, auto-indexed when it collides. */
-function displayLabel(session: SessionSummary, sessions: SessionSummary[]): string {
-  if (session.title) return session.title
-  const peers = sessions.filter((s) => !s.title && s.account === session.account)
-  const index = peers.findIndex((s) => s.id === session.id)
-  return index <= 0 ? session.account : `${session.account} ${index}`
 }

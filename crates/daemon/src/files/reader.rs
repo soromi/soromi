@@ -101,10 +101,15 @@ pub fn trash_within(root: &Path, path: &str, protected: &[String]) -> std::io::R
     {
         return refuse("that is one of the workspace's own folders");
     }
+    trash(&target)
+}
+
+/// Moves a file or folder to the system's Trash. A link goes there itself, not what it points to.
+pub fn trash(target: &Path) -> std::io::Result<()> {
     // Not `exists()`: a link whose target is gone is still there to be moved.
-    fs::symlink_metadata(&target)?;
+    fs::symlink_metadata(target)?;
     trash_context()
-        .delete(&target)
+        .delete(target)
         .map_err(|error| std::io::Error::other(error.to_string()))
 }
 

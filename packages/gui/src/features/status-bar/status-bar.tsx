@@ -10,21 +10,25 @@ import { useAppStore } from '@/stores/app-store'
 //Components
 import { DevicesWidget } from './devices-widget'
 import { KeepAwakeWidget } from './keep-awake-widget'
+import { RunningWidget } from './running-widget'
 import { SettingsButton } from './settings-button'
 import { UsageWidget } from './usage-widget'
 
 /**
- * The bottom status bar: settings, keep-awake, usage and devices on the left, and the
- * Terminal/Chat view toggle on the right.
+ * The bottom status bar: settings, keep-awake, usage, devices and what is running on the left, and
+ * the Terminal/Chat view toggle on the right.
  */
 export function StatusBar() {
   return (
-    <div className="z-[var(--z-status-bar)] flex h-[28px] flex-none items-center gap-1 bg-[var(--soromi-bg-shell)] px-6">
+    // No background of its own: it sits on the shell, and the panel's shadow fades out over it
+    // instead of stopping in a line where the bar begins.
+    <div className="z-[var(--z-status-bar)] flex h-[28px] flex-none items-center gap-1 px-6">
       <SettingsButton />
       <KeepAwakeWidget />
       <div className="mx-1 h-3.5 w-px bg-[var(--soromi-border)]" />
       <UsageWidget />
       <DevicesWidget />
+      <RunningWidget />
       <div className="flex-1" />
       <ModeToggle />
     </div>

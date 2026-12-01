@@ -40,6 +40,14 @@ contextBridge.exposeInMainWorld('__SOROMI_ELECTRON__', {
   ): void => {
     void ipcRenderer.invoke('notify', { title, body, workspace, session })
   },
+  watchPresence: (handler: (here: boolean) => void): (() => void) => {
+    const listener = (_event: unknown, here: boolean) => handler(here)
+    ipcRenderer.on('presence', listener)
+    void ipcRenderer.invoke('presence').then(handler)
+    return () => {
+      ipcRenderer.removeListener('presence', listener)
+    }
+  },
   onNotificationClick: (
     handler: (workspace: string | null, session: string | null) => void,
   ): void => {

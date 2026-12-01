@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 //Packages
 import { cn } from '@soromi/ui'
 
 //Store
-import { useAppStore } from '@/stores/app-store'
+import { MIN_DOCK_WIDTH, useAppStore } from '@/stores/app-store'
 
 //Types
 import type { ReactNode } from 'react'
@@ -12,9 +13,10 @@ import type { ReactNode } from 'react'
 /**
  * The right-docked content panel used by the file viewer and the git diff viewer. It opens **narrow**
  * — beside the chat, which stays interactive (the root doesn't take clicks) — and expands **wide** to
- * cover the chat (the workspaces sidebar always stays, since this is a content-scope overlay). The
- * header leads with the actions grouped on the left (close, then expand), then `name`, with optional
- * `extra` on the right; `subtitle` sits on a thin subline below.
+ * cover the chat (the workspaces sidebar always stays, since this is a content-scope overlay). Its
+ * left edge drags to any width in between, which is remembered, as the sidebar's and the Explorer's
+ * are. The header leads with the actions grouped on the left (close, then expand), then `name`, with
+ * optional `extra` on the right; `subtitle` sits on a thin subline below.
  */
 export function DockedPanel({
   name,
@@ -27,17 +29,67 @@ export function DockedPanel({
   extra?: ReactNode
   children: ReactNode
 }) {
-  const popOverlay = useAppStore((s) => s.popOverlay)
+  const { popOverlay, dockWidth, setDockWidth } = useAppStore(
+    useShallow((s) => ({
+      popOverlay: s.popOverlay,
+      dockWidth: s.dockWidth,
+      setDockWidth: s.setDockWidth,
+    })),
+  )
   const [wide, setWide] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  // While dragging, the width follows the pointer every frame: the open/close transition is off
+  // then, or the edge would lag behind.
+  const [resizing, setResizing] = useState(false)
+
+  // Drag the left edge: the panel grows as the pointer moves toward the window's left, up to the
+  // whole content area.
+  const startResize = (event: React.PointerEvent) => {
+    event.preventDefault()
+    setResizing(true)
+    const right = panelRef.current?.getBoundingClientRect().right ?? 0
+    const most = rootRef.current?.getBoundingClientRect().width ?? Number.POSITIVE_INFINITY
+    const onMove = (move: PointerEvent) =>
+      setDockWidth(Math.min(most, Math.max(MIN_DOCK_WIDTH, right - move.clientX)))
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      setResizing(false)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+  }
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-[var(--z-overlay)] flex justify-end">
+    <div
+      ref={rootRef}
+      className="pointer-events-none absolute inset-0 z-[var(--z-overlay)] flex justify-end"
+    >
       <div
+        ref={panelRef}
         className={cn(
-          'pointer-events-auto flex h-full flex-col border-[var(--soromi-border-subtle)] border-l bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-dock)] transition-[width] duration-200 ease-out',
-          wide ? 'w-full' : 'w-[62%] min-w-[440px] max-w-[960px]',
+          'pointer-events-auto relative flex h-full max-w-full flex-col border-[var(--soromi-border-subtle)] border-l bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-dock)]',
+          !resizing && 'transition-[width] duration-200 ease-out',
         )}
+        style={{
+          width: wide ? '100%' : (dockWidth ?? '62%'),
+          minWidth: wide ? undefined : MIN_DOCK_WIDTH,
+        }}
       >
+        {/* Drag handle on the left edge: a thin line that turns accent on hover/drag. Not while wide,
+            where there is no edge to move. */}
+        {!wide && (
+          <div
+            className="absolute inset-y-0 left-[-3px] z-10 w-[7px] cursor-col-resize after:absolute after:inset-y-0 after:left-[3px] after:w-px after:bg-transparent after:transition-colors after:content-[''] hover:after:bg-[var(--soromi-accent)] active:after:bg-[var(--soromi-accent)]"
+            onPointerDown={startResize}
+            title="Drag to resize"
+          />
+        )}
         <div
           data-drag-region
           className="flex h-[41px] flex-none items-center gap-2 border-[var(--soromi-border-subtle)] border-b pr-2 pl-1.5"

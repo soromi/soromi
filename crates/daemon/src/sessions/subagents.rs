@@ -55,6 +55,7 @@ impl Subagents {
                     name,
                     background,
                 } => self.heard(task, tool.as_deref(), name.as_deref(), *background),
+                TaskSignal::Backgrounded { task } => self.backgrounded(task),
                 TaskSignal::Ended { task, tool, name } => {
                     self.ended(task, tool.as_deref(), name.as_deref())
                 }
@@ -172,6 +173,24 @@ impl Subagents {
             agent: agent(tool.or(Some(task)), name.as_deref().unwrap_or(UNNAMED)),
         });
         true
+    }
+
+    /// The provider says a task was sent to the background. A listed agent now outlives its call;
+    /// any other task (a shell command that ran past its timeout) is not an agent, and stays
+    /// unlisted. Returns whether the list changed, which it never does: it holds names.
+    fn backgrounded(&mut self, task: &str) -> bool {
+        let Some(one) = self
+            .running
+            .iter_mut()
+            .find(|one| one.task.as_deref() == Some(task))
+        else {
+            return false;
+        };
+        one.background = true;
+        self.names
+            .entry(task.to_string())
+            .or_insert_with(|| one.agent.name.clone());
+        false
     }
 
     /// The provider says an agent stopped.
@@ -357,8 +376,23 @@ mod tests {
         assert_eq!(agents.list().len(), 1);
 
         // Sent to the background while it runs: now it outlives the call.
-        assert!(!agents.apply(&[running("a1", None, None, Some(true))], &[result("t1")]));
+        let backgrounded = TaskSignal::Backgrounded { task: "a1".into() };
+        assert!(!agents.apply(&[backgrounded], &[result("t1")]));
         assert_eq!(names(&agents), ["Map the popup"]);
+    }
+
+    #[test]
+    fn a_shell_command_sent_to_the_background_is_not_listed_as_an_agent() {
+        let mut agents = Subagents::default();
+
+        // A command past its timeout goes to the background with the same word an agent gets,
+        // but nothing ever listed it as an agent.
+        let backgrounded = TaskSignal::Backgrounded { task: "b1".into() };
+        assert!(!agents.apply(&[backgrounded], &[]));
+        assert!(agents.list().is_empty());
+        // Nor does hearing that it stopped.
+        assert!(!agents.apply(&[ended("b1")], &[]));
+        assert!(agents.list().is_empty());
     }
 
     #[test]

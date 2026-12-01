@@ -3,6 +3,10 @@ import { useState } from 'react'
 
 //Components
 import { ConfirmDialog } from '../components/ui/alert-dialog'
+import { TRAY_GHOST_BUTTON } from './composer-tray'
+
+//Utils
+import { cn } from '../lib/utils'
 
 const Spinner = () => (
   <svg
@@ -19,11 +23,12 @@ const Spinner = () => (
 )
 
 /**
- * A warning above the composer when the conversation is filling the model's context window, offering
- * the same choices Claude's interactive flow does: compact (summarize to free space) or clear (reset
- * history). Shown once usage crosses the threshold; dismissable. `tokens`/`limit` drive the percent.
- * `busy` (a turn/command running) disables the actions and, once one is clicked, shows a spinner
- * until it finishes — compaction takes a while, so this stops double-triggering it.
+ * A warning in the tab over the composer when the conversation is filling the model's context
+ * window, offering the same choices Claude's interactive flow does: compact (summarize to free
+ * space) or clear (reset history). Shown once usage crosses the threshold; dismissable.
+ * `tokens`/`limit` drive the percent. `busy` (a turn/command running) disables the actions and,
+ * once one is clicked, shows a spinner until it finishes — compaction takes a while, so this stops
+ * double-triggering it.
  */
 export function ContextBanner({
   tokens,
@@ -49,16 +54,16 @@ export function ContextBanner({
   if (!isContextFilling(tokens, limit) || dismissed) return null
 
   return (
-    <div className="mb-2 flex items-center gap-3 rounded-[12px] border border-[color-mix(in_srgb,var(--soromi-amber)_40%,transparent)] bg-[color-mix(in_srgb,var(--soromi-amber)_10%,transparent)] px-4 py-2.5">
+    <div className="flex items-center gap-2.5 py-2 pr-2 pl-3.5">
       <span className="h-2 w-2 flex-none rounded-full bg-[var(--soromi-amber)]" />
-      <span className="min-w-0 flex-1 text-[13.5px] text-[var(--soromi-text-dim)]">
-        Context is {pct}% full — compact to free up space, or the agent will auto-compact soon.
+      <span className="min-w-0 flex-1 text-[13px] text-[var(--soromi-text-dim)]">
+        Context is {pct}% full — the agent will compact it soon on its own.
       </span>
       <button
         type="button"
         disabled={busy}
         onClick={onCompact}
-        className="flex-none inline-flex cursor-pointer appearance-none items-center gap-1.5 rounded-lg border-none bg-[var(--soromi-amber)] px-3 py-1.5 font-semibold text-[13px] text-[var(--soromi-amber-on)] transition-colors hover:bg-[var(--soromi-amber-hover)] disabled:cursor-default disabled:opacity-70"
+        className="flex-none inline-flex cursor-pointer appearance-none items-center gap-1.5 rounded-md border-none bg-[var(--soromi-amber)] px-2.5 py-1 font-semibold text-[12.5px] text-[var(--soromi-amber-on)] transition-colors hover:bg-[var(--soromi-amber-hover)] disabled:cursor-default disabled:opacity-70"
       >
         {pending === '/compact' && <Spinner />}
         Compact
@@ -67,7 +72,7 @@ export function ContextBanner({
         type="button"
         disabled={busy}
         onClick={() => setConfirmClear(true)}
-        className="flex-none inline-flex cursor-pointer appearance-none items-center gap-1.5 rounded-lg border border-[var(--soromi-border)] bg-transparent px-3 py-1.5 font-medium text-[13px] text-[var(--soromi-text-dim)] transition-colors hover:border-[var(--soromi-danger-soft)] hover:text-[var(--soromi-danger-soft)] disabled:cursor-default disabled:opacity-50"
+        className={cn(TRAY_GHOST_BUTTON, 'hover:text-[var(--soromi-danger-soft)]')}
       >
         {pending === '/clear' && <Spinner />}
         Clear

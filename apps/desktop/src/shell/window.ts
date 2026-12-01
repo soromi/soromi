@@ -64,6 +64,8 @@ export function createMainWindow(daemon: DaemonLink): BrowserWindow {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // The Browser tab's pages (`browser-view.ts` holds them to what they may do).
+      webviewTag: true,
       // Passed to the preload via process.argv so it can expose them before any page script runs.
       additionalArguments: [
         `--soromi-daemon-url=${daemonUrl(daemon)}`,

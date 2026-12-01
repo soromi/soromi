@@ -9,6 +9,7 @@ export const NAVIGATION: NavigationConfig = {
   screens: {
     sessions: { title: 'Soromi' },
     settings: { title: 'Settings' },
+    about: { title: 'About' },
     pair: { title: 'Pair with your computer' },
     session: { title: '' },
     panel: { title: '' },

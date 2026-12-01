@@ -618,7 +618,16 @@ async fn a_banner_reaches_a_phone_over_its_link_or_by_push_never_both() {
     finish();
     assert!(eventually(|| daemon.pushed.banners().len() == 2).await);
 
-    // With someone at the computer, a phone that is put away is left alone.
+    // With someone at the computer, in another app, a phone that is put away is left alone: the
+    // banner is on the computer's screen, where they are.
+    let here = json!({ "type": "set-focused", "focused": false, "here": true });
+    desktop.send(Message::Text(here.to_string())).await.unwrap();
+    desktop_settles(&mut desktop).await;
+    finish();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(daemon.pushed.banners().len(), 2);
+
+    // And while they look at the app itself.
     let focused = json!({ "type": "set-focused", "focused": true });
     desktop
         .send(Message::Text(focused.to_string()))
@@ -629,15 +638,230 @@ async fn a_banner_reaches_a_phone_over_its_link_or_by_push_never_both() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(daemon.pushed.banners().len(), 2);
 
+    // The desktop app quits: what it said goes with it, and the phone is pushed again.
+    drop(desktop);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    finish();
+    assert!(eventually(|| daemon.pushed.banners().len() == 3).await);
+
     // A revoked device is pushed nothing more.
-    let unfocused = json!({ "type": "set-focused", "focused": false });
-    desktop
-        .send(Message::Text(unfocused.to_string()))
-        .await
-        .unwrap();
-    desktop_settles(&mut desktop).await;
     daemon.pairing.revoke_device(&daemon.device);
     finish();
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(daemon.pushed.banners().len(), 2);
+    assert_eq!(daemon.pushed.banners().len(), 3);
+}
+
+/// Hears until a message of this type says what `check` wants, for up to `secs` seconds.
+async fn phone_hears_until(
+    phone: &mut Phone,
+    ty: &str,
+    secs: u64,
+    check: impl Fn(&Value) -> bool,
+) -> Option<Value> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    while tokio::time::Instant::now() < deadline {
+        if let Some(said) = phone.hear(ty).await
+            && check(&said)
+        {
+            return Some(said);
+        }
+    }
+    None
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn the_browser_tab_is_the_computers_to_turn_on_and_every_viewports_to_see() {
+    let daemon = Daemon::start().await;
+    let root = tempfile::tempdir().unwrap();
+    let mut desktop = daemon.desktop().await;
+    let space = json!({
+        "type": "create-space",
+        "name": "kazomi",
+        "root": root.path().to_string_lossy(),
+        "agent": "/bin/cat",
+        "account": "personal"
+    });
+    desktop
+        .send(Message::Text(space.to_string()))
+        .await
+        .unwrap();
+    desktop_hears(&mut desktop, "workspace-opened").await;
+    let open = json!({
+        "type": "browser-open", "workspace": "kazomi", "tab": "browser:1", "url": "3000"
+    });
+
+    // Off to start with: it says so, and nothing is listed.
+    desktop.send(Message::Text(open.to_string())).await.unwrap();
+    let refused = desktop_hears(&mut desktop, "browser-failed").await;
+    assert_eq!(refused["tab"], "browser:1");
+    assert!(refused["message"].as_str().unwrap().contains("off"));
+    assert!(daemon.hub.browser().tabs_of("kazomi").is_empty());
+
+    // A phone cannot turn it on: it is a setting of the computer's.
+    let mut phone = Phone::connect(&daemon).await;
+    phone
+        .say(json!({ "type": "set-browser", "enabled": true }))
+        .await;
+    phone.say(json!({ "type": "get-browser" })).await;
+    assert!(phone.hear("browser").await.is_some());
+    assert!(!soromi_daemon::config::browser_enabled());
+
+    // The computer's own app can, and every viewport is told.
+    let on = json!({ "type": "set-browser", "enabled": true });
+    desktop.send(Message::Text(on.to_string())).await.unwrap();
+    desktop_hears(&mut desktop, "browser").await;
+    assert!(phone.hear("browser").await.is_some());
+    assert!(soromi_daemon::config::browser_enabled());
+
+    // Now it opens, its address completed, and every viewport lists it.
+    desktop.send(Message::Text(open.to_string())).await.unwrap();
+    // (Lists from before it may still be on their way.)
+    let listed = loop {
+        let listed = desktop_hears(&mut desktop, "workspace-list").await;
+        if listed["workspaces"][0]["browser_tabs"].is_array() {
+            break listed;
+        }
+    };
+    let tabs = &listed["workspaces"][0]["browser_tabs"];
+    assert_eq!(tabs[0]["id"], "browser:1");
+    assert_eq!(tabs[0]["url"], "http://localhost:3000");
+
+    // The ports listening here are a question anyone may ask.
+    phone.say(json!({ "type": "list-ports" })).await;
+    assert!(phone.hear("local-ports").await.is_some());
+
+    // Closed from anywhere, it is gone everywhere.
+    phone
+        .say(json!({ "type": "browser-close", "tab": "browser:1" }))
+        .await;
+    assert!(
+        eventually(|| daemon.hub.browser().tabs_of("kazomi").is_empty()).await,
+        "the tab is gone"
+    );
+}
+
+/// A page to look at, served until the test ends.
+async fn serve_page() -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut request = [0u8; 2048];
+                let _ = socket.read(&mut request).await;
+                let body = r#"<!doctype html><title>Start</title><body style="margin:0;background:#3a7">
+<button style="position:fixed;left:0;top:0;width:300px;height:300px"
+ onclick="document.title='Tapped';document.body.style.background='#a37'">tap</button></body>"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+/// The whole of it, as a phone uses it: a page only this computer can reach, run in a real browser,
+/// streamed to the phone over its encrypted link, and driven from there once it has control. Needs
+/// a Chromium-based browser, so it only runs when asked.
+#[tokio::test]
+#[serial_test::serial]
+#[ignore = "needs a Chromium-based browser"]
+async fn a_phone_watches_and_drives_a_page_on_the_computer() {
+    let daemon = Daemon::start().await;
+    let root = tempfile::tempdir().unwrap();
+    let mut desktop = daemon.desktop().await;
+    let space = json!({
+        "type": "create-space",
+        "name": "kazomi",
+        "root": root.path().to_string_lossy(),
+        "agent": "/bin/cat",
+        "account": "personal"
+    });
+    desktop
+        .send(Message::Text(space.to_string()))
+        .await
+        .unwrap();
+    desktop_hears(&mut desktop, "workspace-opened").await;
+    let on = json!({ "type": "set-browser", "enabled": true });
+    desktop.send(Message::Text(on.to_string())).await.unwrap();
+    desktop_hears(&mut desktop, "browser").await;
+
+    let port = serve_page().await;
+    let mut phone = Phone::connect(&daemon).await;
+    phone
+        .say(json!({
+            "type": "browser-open", "workspace": "kazomi", "tab": "browser:1",
+            "url": port.to_string(),
+        }))
+        .await;
+    phone
+        .say(json!({
+            "type": "browser-watch", "tab": "browser:1",
+            "width": 400, "height": 700, "scale": 200, "mobile": true,
+        }))
+        .await;
+
+    // The page, by the address only this computer can reach it at, and its real title.
+    phone_hears_until(&mut phone, "browser-state", 20, |state| {
+        state["title"] == "Start" && state["url"] == format!("http://localhost:{port}/")
+    })
+    .await
+    .expect("the page's state");
+
+    // A picture of it, at the phone's size, through the encrypted link.
+    let frame = phone_hears_until(&mut phone, "browser-frame", 20, |_| true)
+        .await
+        .expect("a frame");
+    assert_eq!(frame["width"], 400);
+    assert_eq!(frame["height"], 700);
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(frame["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "a JPEG");
+    phone
+        .say(json!({ "type": "browser-frame-ack", "tab": "browser:1", "seq": frame["seq"] }))
+        .await;
+
+    // The computer holds control: the phone's tap does nothing.
+    let tap = json!({
+        "type": "browser-input", "tab": "browser:1",
+        "input": { "kind": "tap", "x": 100, "y": 100 },
+    });
+    phone.say(tap.clone()).await;
+    assert!(
+        phone_hears_until(&mut phone, "browser-state", 2, |state| state["title"]
+            == "Tapped")
+        .await
+        .is_none(),
+        "not while another drives"
+    );
+
+    // With control, it does, and the phone sees the page change.
+    phone.say(json!({ "type": "take-control" })).await;
+    phone.say(tap).await;
+    phone_hears_until(&mut phone, "browser-state", 20, |state| {
+        state["title"] == "Tapped"
+    })
+    .await
+    .expect("the tap took");
+
+    // The tab's address and title are every viewport's to list.
+    assert!(
+        eventually(|| daemon.hub.browser().tabs_of("kazomi")[0].title == "Tapped").await,
+        "the list follows"
+    );
+
+    // Closing it ends the watch, for anyone still on it.
+    phone
+        .say(json!({ "type": "browser-close", "tab": "browser:1" }))
+        .await;
+    assert!(
+        eventually(|| daemon.hub.browser().tabs_of("kazomi").is_empty()).await,
+        "the tab is gone"
+    );
 }

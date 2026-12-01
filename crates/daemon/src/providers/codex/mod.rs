@@ -3,10 +3,12 @@ use std::path::Path;
 
 use soromi_protocol::{AgentUsage, PermissionMode, ProviderModels, Status};
 
+use super::sign_in::{self, SignInPrompt};
 use super::{ChatFrame, Provider, UsageAuthState};
 
 mod chat;
 mod hooks;
+mod models;
 mod status;
 mod usage;
 
@@ -18,12 +20,49 @@ impl Provider for Codex {
         "codex"
     }
 
+    // At the computer, its browser sign-in hands back to a server it runs here. From anywhere else,
+    // its device flow: a page and a one-time code to enter there, which it waits on by itself.
+    fn sign_in_args(&self, here: bool) -> Option<Vec<&'static str>> {
+        Some(if here {
+            vec!["login"]
+        } else {
+            vec!["login", "--device-auth"]
+        })
+    }
+
+    // "Logged in using ChatGPT", exit 0; "Not logged in", exit 1.
+    fn sign_in_check_args(&self) -> Option<Vec<&'static str>> {
+        Some(vec!["login", "status"])
+    }
+
+    fn sign_in_prompt(&self, output: &str, here: bool) -> Option<SignInPrompt> {
+        if here {
+            return Some(SignInPrompt {
+                url: sign_in::link_after(output, "authenticate:")?,
+                code: None,
+                paste: false,
+                opened: true,
+            });
+        }
+        Some(SignInPrompt {
+            url: sign_in::link_after(output, "Open this link")?,
+            code: Some(sign_in::line_after(output, "one-time code")?),
+            paste: false,
+            opened: false,
+        })
+    }
+
     fn model_catalog(&self) -> Option<ProviderModels> {
         // Codex applies the model per turn via `-m <slug>`; `None` (the GUI's "Default") is resolved
         // to GPT-6 Astra in `turn_command`. 272k is Codex's real default `context_window` for these
         // models (max_context_window 872k is the opt-in extended context); it sizes the meter.
         const CODEX_CONTEXT: u32 = 272_000;
         Some(ProviderModels {
+            // Codex keeps its conversations in databases of its own as well as in files, so one
+            // can't be handed to another account's: a moved chat starts a new conversation.
+            carries_conversation: false,
+            listed_by: None,
+            refreshed_at: None,
             models: vec![
                 super::model_option(
                     None,
@@ -58,6 +97,10 @@ impl Provider for Codex {
             ]),
             default_effort: "high".to_string(),
         })
+    }
+
+    fn models_probe(&self) -> Option<super::ModelsProbe> {
+        Some(models::PROBE)
     }
 
     fn config_env_var(&self) -> &'static str {
@@ -138,6 +181,33 @@ impl Provider for Codex {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn away_from_the_computer_its_sign_in_is_a_page_and_a_code() {
+        let output = "Follow these steps to sign in with ChatGPT using device code authorization:\n\n1. Open this link in your browser and sign in to your account\n   https://auth.openai.com/codex/device\n\n2. Enter this one-time code (expires in 15 minutes)\n   9FWZ-KWIMR\n\nContinue only if you started this login in Codex.\n";
+
+        assert_eq!(
+            Codex.sign_in_args(false),
+            Some(vec!["login", "--device-auth"])
+        );
+        let prompt = Codex.sign_in_prompt(output, false).expect("a prompt");
+        assert_eq!(prompt.url, "https://auth.openai.com/codex/device");
+        assert_eq!(prompt.code.as_deref(), Some("9FWZ-KWIMR"));
+        assert!(!prompt.paste && !prompt.opened);
+    }
+
+    #[test]
+    fn at_the_computer_its_sign_in_opens_the_browser() {
+        let output = "Starting local login server on http://localhost:1455.\nIf your browser did not open, navigate to this URL to authenticate:\n\nhttps://auth.openai.com/oauth/authorize?response_type=code&state=s\n\nOn a remote or headless machine? Use `codex login --device-auth` instead.\n";
+
+        assert_eq!(Codex.sign_in_args(true), Some(vec!["login"]));
+        let prompt = Codex.sign_in_prompt(output, true).expect("a prompt");
+        assert_eq!(
+            prompt.url,
+            "https://auth.openai.com/oauth/authorize?response_type=code&state=s"
+        );
+        assert!(prompt.opened && !prompt.paste);
+    }
 
     #[test]
     fn is_logged_in_by_file_presence() {

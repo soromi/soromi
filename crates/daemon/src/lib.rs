@@ -4,6 +4,7 @@
 //! layout so the two can be diffed during the migration.
 
 pub mod accounts;
+pub mod browser;
 pub mod cli;
 pub mod config;
 pub mod files;
@@ -11,6 +12,7 @@ pub mod home;
 pub mod hooks;
 pub mod instance;
 pub mod keep_awake;
+pub mod models;
 pub mod notifications;
 pub mod pairing;
 pub mod power;

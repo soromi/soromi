@@ -1,6 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 
 //Utils
+import { loginKey } from '../accounts/sign-in'
 import { appendEvents, withFile } from './chat-log'
 
 //Types
@@ -8,13 +9,17 @@ import type { ModelCatalog } from '../chat/models'
 import type {
   AccountProfile,
   AgentUsage,
+  BrowserStatus,
   ChatCursor,
   ChatEvent,
   ChatFile,
   HostInfo,
   KeepAwakeMode,
+  LocalPort,
+  ModelsRefreshFailure,
   PastConversation,
   SessionSummary,
+  SignInStep,
   Skill,
   SlashCommand,
   Status,
@@ -24,7 +29,23 @@ import type {
 
 export type WorkspaceInfo = WorkspaceSummary
 
+/** Where a watched Browser tab's page is. */
+export interface BrowserPage {
+  url: string
+  title: string
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+}
+
 /** What a watched background agent did, as far as the daemon has sent it (`watch-agent`). */
+/** Where asking the agents for their models (`RefreshModels`) stands. */
+export interface ModelsRefresh {
+  running: boolean
+  /** The agents that could not say, last time. */
+  failed: ModelsRefreshFailure[]
+}
+
 export interface AgentLog {
   events: ChatEvent[]
   /** The log goes back further than what was sent. */
@@ -98,8 +119,22 @@ export interface ClientState {
   workspaces: WorkspaceInfo[]
   muted: Record<string, boolean>
   accounts: AccountProfile[]
-  /** Whether a provider's config dir looks logged in, keyed by `provider::configDir`. */
+  /** Whether a provider's config dir looks logged in, keyed by `loginKey`. */
   providerStatus: Record<string, boolean>
+  /** How each sign-in started from a viewport is going (`StartSignIn`), keyed by `loginKey`; a
+   * cancelled one is dropped. Every viewport follows every one. */
+  signIns: Record<string, SignInStep>
+  /** Where the Browser tab stands on the computer (on, the browser it uses), once asked. */
+  browser: BrowserStatus | null
+  /** The message a review session opens with, as the person wrote it: `null` for Soromi's own,
+   * `undefined` until asked. */
+  reviewTemplate: string | null | undefined
+  /** The ports something on the computer listens on, as last asked (`ListPorts`). */
+  localPorts: LocalPort[]
+  /** Where each Browser tab's page is, while this viewport watches its stream. */
+  browserPages: Record<string, BrowserPage>
+  /** Why a Browser tab could not do what was asked, until it next does. */
+  browserFailures: Record<string, string>
   /** Skills for a session, keyed by session id. */
   skills: Record<string, Skill[]>
   /** Structured transcript events for the chat view, keyed by session id (Claude sessions only).
@@ -127,6 +162,8 @@ export interface ClientState {
   usage: Record<string, AgentUsage[]>
   /** Every provider's models, as the daemon lists them. Empty until its catalog arrives. */
   models: ModelCatalog
+  /** Where asking the agents for their models stands, from this viewport. */
+  modelsRefresh: ModelsRefresh
   /** Bumped each time the daemon's model catalog is (re)applied — a reactivity signal so the composer
    * re-renders when the catalog (held in `@soromi/ui`) lands, since that store lives outside React. */
   modelCatalogVersion: number
@@ -151,7 +188,16 @@ export interface ClientState {
   setMuted: (name: string, muted: boolean) => void
   setAccounts: (accounts: AccountProfile[]) => void
   setProviderStatus: (provider: string, configDir: string, loggedIn: boolean) => void
+  /** A sign-in's step. Done, the login is signed in. */
+  setSignIn: (provider: string, configDir: string, step: SignInStep) => void
+  setBrowser: (browser: BrowserStatus) => void
+  setReviewTemplate: (template: string | null) => void
+  setLocalPorts: (ports: LocalPort[]) => void
+  setBrowserPage: (tab: string, page: BrowserPage) => void
+  setBrowserFailure: (tab: string, message: string) => void
+  clearBrowserFailure: (tab: string) => void
   setModels: (models: ModelCatalog) => void
+  setModelsRefresh: (refresh: ModelsRefresh) => void
   bumpModelCatalog: () => void
   setSkills: (session: string, skills: Skill[]) => void
   /** Events for the end of a session's chat; `seq` is the place of the last one in the log. */
@@ -197,7 +243,14 @@ export const createClientStore = (options: ClientStoreOptions = {}) =>
     muted: {},
     accounts: [],
     providerStatus: {},
+    signIns: {},
+    browser: null,
+    reviewTemplate: undefined,
+    localPorts: [],
+    browserPages: {},
+    browserFailures: {},
     models: {},
+    modelsRefresh: { running: false, failed: [] },
     modelCatalogVersion: 0,
     skills: {},
     chat: {},
@@ -246,12 +299,39 @@ export const createClientStore = (options: ClientStoreOptions = {}) =>
     setMuted: (name, muted) => set((state) => ({ muted: { ...state.muted, [name]: muted } })),
     setAccounts: (accounts) => set({ accounts }),
     setModels: (models) => set({ models }),
+    setModelsRefresh: (modelsRefresh) => set({ modelsRefresh }),
     bumpModelCatalog: () =>
       set((state) => ({ modelCatalogVersion: state.modelCatalogVersion + 1 })),
     setProviderStatus: (provider, configDir, loggedIn) =>
       set((state) => ({
-        providerStatus: { ...state.providerStatus, [`${provider}::${configDir}`]: loggedIn },
+        providerStatus: { ...state.providerStatus, [loginKey(provider, configDir)]: loggedIn },
       })),
+    setBrowser: (browser) => set({ browser }),
+    setReviewTemplate: (reviewTemplate) => set({ reviewTemplate }),
+    setLocalPorts: (localPorts) => set({ localPorts }),
+    setBrowserPage: (tab, page) =>
+      set((state) => {
+        // A page that answers has got over whatever went wrong.
+        const { [tab]: _over, ...browserFailures } = state.browserFailures
+        return { browserPages: { ...state.browserPages, [tab]: page }, browserFailures }
+      }),
+    setBrowserFailure: (tab, message) =>
+      set((state) => ({ browserFailures: { ...state.browserFailures, [tab]: message } })),
+    clearBrowserFailure: (tab) =>
+      set((state) => {
+        const { [tab]: _over, ...browserFailures } = state.browserFailures
+        return { browserFailures }
+      }),
+    setSignIn: (provider, configDir, step) =>
+      set((state) => {
+        const key = loginKey(provider, configDir)
+        const { [key]: _gone, ...others } = state.signIns
+        return {
+          signIns: step.state === 'cancelled' ? others : { ...others, [key]: step },
+          providerStatus:
+            step.state === 'done' ? { ...state.providerStatus, [key]: true } : state.providerStatus,
+        }
+      }),
     setSkills: (session, skills) =>
       set((state) => ({ skills: { ...state.skills, [session]: skills } })),
     appendChat: (session, events, seq) =>

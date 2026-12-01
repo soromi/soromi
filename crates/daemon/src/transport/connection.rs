@@ -5,14 +5,17 @@ use std::time::{Duration, Instant};
 
 use soromi_protocol::{
     ChatCursor, ClientMessage, IncompatibleAction, PROTOCOL_VERSION, ServerMessage, SessionMode,
-    Status,
+    SignInStep, Status,
 };
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 use super::coalesce::{Coalescer, until};
 use super::outbound::{Closed, Frame, LinkState, Outbound};
+use crate::accounts::sign_in::{Login, SignInUpdate};
 use crate::accounts::store::FileAccountManager;
+use crate::browser::page::Viewport;
+use crate::browser::viewer::{BrowserLink, Command as BrowserCommand};
 use crate::pairing::PairingService;
 use crate::sessions::chat::ChatSession;
 use crate::sessions::chat_log::{ChatLog, LogFrame, Start};
@@ -71,6 +74,14 @@ pub struct Connection {
     /// Whether the client's app is on screen, as far as it has said. A device is sent banners over
     /// this link only while it is; out of sight it is pushed them, if it takes those.
     attended: Arc<AtomicBool>,
+    /// This is the desktop shell, and it has said where the person is: once it goes, so does what
+    /// it said, so a quit app cannot keep the phone from being pushed.
+    reports_presence: bool,
+    /// Passes on how each sign-in goes (`SignIn`), once the viewport has listed the accounts or
+    /// started one.
+    sign_in_task: Option<JoinHandle<()>>,
+    /// This viewport's Browser tab streams and input, once it has used one.
+    browser: Option<BrowserLink>,
 }
 
 impl Connection {
@@ -97,6 +108,9 @@ impl Connection {
             routes: None,
             device: None,
             attended: Arc::new(AtomicBool::new(true)),
+            reports_presence: false,
+            sign_in_task: None,
+            browser: None,
         }
     }
 
@@ -252,11 +266,17 @@ impl Connection {
                 folders,
                 root,
                 instructions,
+                color,
             } => {
-                match self
-                    .hub
-                    .update_space(&workspace, name, accounts, folders, root, instructions)
-                {
+                match self.hub.update_space(
+                    &workspace,
+                    name,
+                    accounts,
+                    folders,
+                    root,
+                    instructions,
+                    color,
+                ) {
                     Ok(result) => self.send(ServerMessage::WorkspaceOpened {
                         workspace: result.workspace,
                         warning: result.warning,
@@ -281,6 +301,81 @@ impl Connection {
                 }),
             },
             ClientMessage::CloseSession { session } => self.hub.close_session(&session),
+            ClientMessage::PullRequests {
+                workspace,
+                folder,
+                fresh,
+            } => {
+                // Asks the GitHub CLI, over the network: off the message loop.
+                let hub = self.hub.clone();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let message = match hub.pull_requests(&workspace, &folder, fresh) {
+                        Ok(found) => ServerMessage::PullRequests {
+                            workspace,
+                            folder,
+                            repo: Some(found.repo),
+                            viewer: Some(found.viewer),
+                            pulls: found.pulls,
+                            error: None,
+                        },
+                        Err(error) => ServerMessage::PullRequests {
+                            workspace,
+                            folder,
+                            repo: None,
+                            viewer: None,
+                            pulls: Vec::new(),
+                            error: Some(error),
+                        },
+                    };
+                    let _ = out.send(message);
+                });
+            }
+            ClientMessage::PullRequest {
+                workspace,
+                folder,
+                number,
+            } => {
+                let hub = self.hub.clone();
+                let out = self.out.clone();
+                tokio::task::spawn_blocking(move || {
+                    let (detail, error) = match hub.pull_request(&workspace, &folder, number) {
+                        Ok(detail) => (Some(detail), None),
+                        Err(error) => (None, Some(error)),
+                    };
+                    let _ = out.send(ServerMessage::PullRequest {
+                        workspace,
+                        folder,
+                        number,
+                        detail,
+                        error,
+                    });
+                });
+            }
+            ClientMessage::FetchImage { url } => {
+                // Over the network, for a picture the viewport cannot fetch itself.
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let message = match crate::files::github::image(&url).await {
+                        Ok((media_type, bytes)) => ServerMessage::Image {
+                            url,
+                            media_type: Some(media_type),
+                            data: Some(base64::Engine::encode(
+                                &base64::engine::general_purpose::STANDARD,
+                                bytes,
+                            )),
+                            error: None,
+                        },
+                        Err(error) => ServerMessage::Image {
+                            url,
+                            media_type: None,
+                            data: None,
+                            error: Some(error),
+                        },
+                    };
+                    let _ = out.send(message);
+                });
+            }
             ClientMessage::ListConversations { workspace, query } => {
                 // Reads the conversations' files (all of them, for a search): off the message loop.
                 let hub = self.hub.clone();
@@ -323,6 +418,8 @@ impl Connection {
                 {
                     // A queue held by a stop follows this turn once it ends.
                     self.hub.resume_queue(&session);
+                    // The first prompt names a fresh conversation's tab.
+                    self.hub.note_prompt(&session, &text);
                     tokio::spawn(async move { chat.send_turn(&text, &files).await });
                 }
             }
@@ -350,7 +447,12 @@ impl Connection {
                     tokio::spawn(async move { chat.interrupt().await });
                 }
             }
-            ClientMessage::ChatApprovalResponse { session, id, allow } => {
+            ClientMessage::ChatApprovalResponse {
+                session,
+                id,
+                allow,
+                values,
+            } => {
                 // Allow/deny a pending tool approval. Any viewport may answer, without taking
                 // control: every one is shown the question (the phone in a banner, maybe while the
                 // desktop holds control), and the first answer is the one taken; a later one finds
@@ -359,7 +461,9 @@ impl Connection {
                     self.hub.drives(self.viewer_id);
                 }
                 if let Some(chat) = self.hub.get_chat(&session) {
-                    tokio::spawn(async move { chat.respond_approval(&id, allow).await });
+                    tokio::spawn(async move {
+                        chat.respond_approval(&id, allow, values.as_ref()).await
+                    });
                 }
             }
             ClientMessage::ChatPermissionMode { session, mode } => {
@@ -432,6 +536,25 @@ impl Connection {
                     self.hub.set_session_agent(&session, agent, account);
                 }
             }
+            ClientMessage::HandOverSession {
+                session,
+                account,
+                keep,
+            } => {
+                // Moves or copies a conversation between accounts. Gated by control.
+                if !self.hub.drives(self.viewer_id) {
+                    return;
+                }
+                match self.hub.hand_over_session(&session, account, keep) {
+                    Ok(Some((workspace, session))) => {
+                        self.send(ServerMessage::SessionOpened { workspace, session })
+                    }
+                    Ok(None) => {}
+                    Err(error) => self.send(ServerMessage::Error {
+                        message: error.to_string(),
+                    }),
+                }
+            }
             ClientMessage::RenameSession { session, title } => {
                 self.hub.rename_session(&session, title)
             }
@@ -441,15 +564,60 @@ impl Connection {
                     message: error.to_string(),
                 }),
             },
+            ClientMessage::StartSignIn {
+                provider,
+                config_dir,
+            } => {
+                self.follow_sign_ins();
+                let login = Login {
+                    provider,
+                    config_dir,
+                };
+                // Only a login an account names: this runs the agent's sign-in for that folder.
+                if self.account_uses(&login) {
+                    self.hub.sign_ins().start(login, !self.is_device());
+                } else {
+                    self.send(ServerMessage::SignIn {
+                        provider: login.provider,
+                        config_dir: login.config_dir,
+                        step: SignInStep::Failed {
+                            message: "No account signs in with that folder.".into(),
+                        },
+                    });
+                }
+            }
+            ClientMessage::SignInCode {
+                provider,
+                config_dir,
+                code,
+            } => self.hub.sign_ins().code(
+                &Login {
+                    provider,
+                    config_dir,
+                },
+                &code,
+            ),
+            ClientMessage::CancelSignIn {
+                provider,
+                config_dir,
+            } => self.hub.sign_ins().cancel(&Login {
+                provider,
+                config_dir,
+            }),
             ClientMessage::CheckProvider {
                 provider,
                 config_dir,
             } => {
-                let logged_in = crate::accounts::provider::is_logged_in(&provider, &config_dir);
-                self.send(ServerMessage::ProviderStatus {
-                    provider,
-                    config_dir,
-                    logged_in,
+                // The provider's own check runs its CLI: off the message loop.
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let logged_in =
+                        crate::accounts::provider::check_logged_in(&provider, &config_dir).await;
+                    let _ = out.send(ServerMessage::ProviderStatus {
+                        provider,
+                        config_dir,
+                        logged_in,
+                    });
                 });
             }
             ClientMessage::MuteWorkspace { workspace, muted } => {
@@ -572,14 +740,44 @@ impl Connection {
                 let skills = self.hub.list_skills(&session);
                 self.send(ServerMessage::SkillList { session, skills });
             }
+            ClientMessage::TrashSkill {
+                session,
+                name,
+                kind,
+                scope,
+            } => match self.hub.trash_skill(&session, (&name, kind, scope)) {
+                Ok(()) => {
+                    let skills = self.hub.list_skills(&session);
+                    self.send(ServerMessage::SkillList { session, skills });
+                }
+                Err(error) => self.send(ServerMessage::Error {
+                    message: format!("couldn't move /{name} to the Trash: {error}"),
+                }),
+            },
             ClientMessage::ListModels => {
                 self.send(ServerMessage::ModelCatalog {
-                    catalog: crate::providers::all_catalogs(),
+                    catalog: self.hub.models().catalogs(),
                 });
             }
-            ClientMessage::ListAccounts => self.send_accounts(),
+            ClientMessage::RefreshModels => {
+                // Every viewport gets the new catalog (`server`); this one hears when it is done.
+                let models = self.hub.models();
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let failed = models.refresh().await;
+                    let _ = out.send(ServerMessage::ModelsRefreshed { failed });
+                });
+            }
+            ClientMessage::ListAccounts => {
+                self.send_accounts();
+                self.follow_sign_ins();
+            }
             ClientMessage::SaveAccount { profile } => {
-                let _ = self.accounts.save(&profile);
+                if let Err(error) = self.accounts.save(&profile) {
+                    self.send(ServerMessage::Error {
+                        message: format!("Couldn't save the account: {error}"),
+                    });
+                }
                 self.send_accounts();
             }
             ClientMessage::DeleteAccount { name } => {
@@ -605,6 +803,112 @@ impl Connection {
                         devices: pairing.revoke_device(&id),
                     });
                 }
+            }
+            ClientMessage::BrowserOpen {
+                workspace,
+                tab,
+                url,
+            } => {
+                // Opening one only lists it, as a shell is; what is done to it needs control.
+                let opened = self
+                    .hub
+                    .browser()
+                    .open(&workspace, &tab, &url, self.device.clone());
+                if let Err(message) = opened {
+                    self.send(ServerMessage::BrowserFailed { tab, message });
+                }
+            }
+            ClientMessage::BrowserClose { tab } => {
+                self.browser_link().unwatch(&tab);
+                let browser = self.hub.browser();
+                tokio::spawn(async move { browser.close(&tab).await });
+            }
+            ClientMessage::BrowserNavigate { tab, url } => {
+                if self.hub.drives(self.viewer_id) {
+                    self.browser_link()
+                        .command(tab, BrowserCommand::Navigate(url));
+                }
+            }
+            ClientMessage::BrowserGo { tab, action } => {
+                if self.hub.drives(self.viewer_id) {
+                    self.browser_link().command(tab, BrowserCommand::Go(action));
+                }
+            }
+            ClientMessage::BrowserInput { tab, input } => {
+                if self.hub.drives(self.viewer_id) {
+                    self.browser_link()
+                        .command(tab, BrowserCommand::Input(input));
+                }
+            }
+            ClientMessage::BrowserWatch {
+                tab,
+                width,
+                height,
+                scale,
+                mobile,
+            } => {
+                let viewport = Viewport {
+                    width,
+                    height,
+                    scale,
+                    mobile,
+                };
+                self.browser_link().watch(tab, viewport);
+            }
+            ClientMessage::BrowserUnwatch { tab } => self.browser_link().unwatch(&tab),
+            ClientMessage::BrowserFrameAck { tab, seq } => {
+                self.browser_link().frame_drawn(&tab, seq)
+            }
+            ClientMessage::BrowserReport { tab, url, title } => {
+                self.hub.browser().report(&tab, &url, &title)
+            }
+            ClientMessage::ListPorts => {
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    if let Ok(ports) =
+                        tokio::task::spawn_blocking(crate::browser::ports::listening).await
+                    {
+                        let _ = out.send(ServerMessage::LocalPorts { ports });
+                    }
+                });
+            }
+            ClientMessage::GetReviewTemplate => self.send(ServerMessage::ReviewTemplate {
+                template: crate::config::review_template(),
+            }),
+            ClientMessage::SetReviewTemplate { template } => {
+                // A setting of the computer's: only its own app changes it.
+                if self.is_device() {
+                    return;
+                }
+                if let Err(error) = crate::config::set_review_template(&template) {
+                    self.send(ServerMessage::Error {
+                        message: format!("Couldn't keep the review message: {error}"),
+                    });
+                }
+                self.send(ServerMessage::ReviewTemplate {
+                    template: crate::config::review_template(),
+                });
+            }
+            ClientMessage::GetBrowser => self.send_browser(),
+            ClientMessage::SetBrowser { enabled, path } => {
+                // A setting of the computer's: only its own app changes it.
+                if self.is_device() {
+                    return;
+                }
+                // Only one of the browsers found can be picked.
+                let path = path.filter(|path| {
+                    crate::browser::discover::installed()
+                        .iter()
+                        .any(|browser| &browser.path == path)
+                });
+                if let Err(error) = crate::config::set_browser(enabled, path.as_deref()) {
+                    self.send(ServerMessage::Error {
+                        message: format!("Couldn't save the browser setting: {error}"),
+                    });
+                }
+                // Every viewport is told where it stands now, this one with them.
+                let browser = self.hub.browser();
+                tokio::spawn(async move { browser.settings_changed().await });
             }
             ClientMessage::GetRemoteConfig => {
                 // Local-link only, like device management: the relay is a host setting.
@@ -655,14 +959,18 @@ impl Connection {
             }
             ClientMessage::TakeControl => self.hub.take_control(self.viewer_id),
             // The native desktop shell reports its window focus so the daemon suppresses sounds and
-            // banners while the user is looking at the app. That is about this computer's screen:
-            // a paired device's own focus is its own business, and says nothing here.
-            ClientMessage::SetFocused { focused } => {
+            // banners while the user is looking at the app, and whether anyone is at the computer,
+            // so a phone in a pocket is not pushed what this screen shows. That is about this
+            // computer: a paired device's own focus is its own business, and says nothing here.
+            ClientMessage::SetFocused { focused, here } => {
                 if self.is_device() {
                     self.attended.store(focused, Ordering::Relaxed);
                     self.update_watching();
                 } else {
-                    self.hub.set_focused(focused)
+                    self.reports_presence = true;
+                    // Looking at the app is being at the computer, whether or not it said so.
+                    self.hub
+                        .set_focused(focused, focused || here.unwrap_or(false))
                 }
             }
             ClientMessage::RegisterPush { token } => {
@@ -780,6 +1088,62 @@ impl Connection {
         });
     }
 
+    /// This viewport's Browser tab streams and input, started the first time they are needed.
+    fn browser_link(&mut self) -> &mut BrowserLink {
+        let (hub, out) = (self.hub.clone(), self.out.clone());
+        self.browser
+            .get_or_insert_with(|| BrowserLink::new(hub.browser(), out))
+    }
+
+    /// Tells this viewport where the Browser tab stands. Looking for the installed browsers asks
+    /// each for its version: off the message loop.
+    fn send_browser(&self) {
+        let out = self.out.clone();
+        tokio::spawn(async move {
+            if let Ok(status) = tokio::task::spawn_blocking(crate::browser::status).await {
+                let _ = out.send(ServerMessage::Browser { status });
+            }
+        });
+    }
+
+    /// Whether an account signs in with this login.
+    fn account_uses(&self, login: &Login) -> bool {
+        self.accounts.list().iter().any(|account| {
+            account
+                .providers
+                .get(&login.provider)
+                .and_then(|config| config.config_dir.as_deref())
+                == Some(login.config_dir.as_str())
+        })
+    }
+
+    /// Tells this viewport where each running sign-in is, and from then on each step of every one.
+    fn follow_sign_ins(&mut self) {
+        let sign_ins = self.hub.sign_ins();
+        // Subscribed before the steps so far are sent, so none falls between the two.
+        let rx = self.sign_in_task.is_none().then(|| sign_ins.subscribe());
+        for update in sign_ins.current() {
+            self.send(sign_in_message(update));
+        }
+        let Some(mut rx) = rx else {
+            return;
+        };
+        let out = self.out.clone();
+        self.sign_in_task = Some(tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(update) => {
+                        if out.send(sign_in_message(update)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }));
+    }
+
     /// Drops everything tied to the client on the other end: the device left, or a new one said
     /// hello on the same link. Stops its streams and forgets what it had attached and listed.
     pub fn reset_client(&mut self) {
@@ -789,6 +1153,10 @@ impl Connection {
         if let Some(task) = self.agent_watch.take() {
             task.abort();
         }
+        if let Some(task) = self.sign_in_task.take() {
+            task.abort();
+        }
+        self.browser = None;
         self.slots.clear();
         if let Some(task) = self.notify_task.take() {
             task.abort();
@@ -1270,7 +1638,22 @@ impl Drop for Connection {
         if let Some(task) = self.agent_watch.take() {
             task.abort();
         }
+        if let Some(task) = self.sign_in_task.take() {
+            task.abort();
+        }
+        self.browser = None;
+        if self.reports_presence {
+            self.hub.set_focused(false, false);
+        }
         self.update_watching();
+    }
+}
+
+fn sign_in_message(update: SignInUpdate) -> ServerMessage {
+    ServerMessage::SignIn {
+        provider: update.login.provider,
+        config_dir: update.login.config_dir,
+        step: update.step,
     }
 }
 

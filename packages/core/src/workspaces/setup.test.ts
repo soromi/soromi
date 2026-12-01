@@ -96,3 +96,33 @@ test('saving keeps only the bindings an account can run, and a name only when it
     instructions: 'Be terse.',
   })
 })
+
+test('the default account is kept beside others and where the workspace binds the agent', () => {
+  const save = (bindings: Record<string, string[]>, accounts = workspace().accounts) =>
+    updateSpaceMessage(
+      workspace({ accounts }),
+      { name: 'app', folders: ['/code/api', '/code/web'], bindings, instructions: '' },
+      profiles,
+    )
+  // Added first, it becomes the default; added after, it is one a tab can move to.
+  expect(save({ claude: ['personal', 'work'] })).toMatchObject({
+    accounts: [
+      { id: 'personal', agent: 'claude' },
+      { id: 'work', agent: 'claude' },
+    ],
+  })
+  expect(save({ claude: ['work', 'personal'] })).toMatchObject({
+    accounts: [
+      { id: 'work', agent: 'claude' },
+      { id: 'personal', agent: 'claude' },
+    ],
+  })
+  // Alone, it is kept for an agent the workspace binds, and left out for one it does not.
+  expect(save({ claude: ['personal'], codex: ['personal'] })).toMatchObject({
+    accounts: [{ id: 'personal', agent: 'claude' }],
+  })
+  // An account that does not configure the agent is still left out.
+  expect(save({ claude: ['personal', 'codex-only'] })).toMatchObject({
+    accounts: [{ id: 'personal', agent: 'claude' }],
+  })
+})

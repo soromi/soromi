@@ -1818,6 +1818,7 @@ dependencies = [
  "hkdf",
  "if-addrs",
  "ignore",
+ "libc",
  "notify-debouncer-mini",
  "portable-pty",
  "qrcode",

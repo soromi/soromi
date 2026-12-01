@@ -54,6 +54,7 @@ export const RootNavigator = () => {
   )
 
   const settingsOptions = useMemo(() => getHeaderTitle(NAVIGATION.screens.settings.title), [])
+  const aboutOptions = useMemo(() => getHeaderTitle(NAVIGATION.screens.about.title), [])
   const pairOptions = useMemo(() => getHeaderTitle(NAVIGATION.screens.pair.title), [])
 
   return (
@@ -63,6 +64,7 @@ export const RootNavigator = () => {
         <Stack screenOptions={screenOptions}>
           <Stack.Screen name="index" options={NAVIGATION.screens.sessions} />
           <Stack.Screen name="settings" options={settingsOptions} />
+          <Stack.Screen name="about" options={aboutOptions} />
           <Stack.Screen name="pair" options={pairOptions} />
           <Stack.Screen name="session/[id]/index" options={NAVIGATION.screens.session} />
           <Stack.Screen name="session/[id]/panel" options={NAVIGATION.screens.panel} />

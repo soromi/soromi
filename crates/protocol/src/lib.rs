@@ -8,14 +8,17 @@ pub mod account;
 pub mod messages;
 pub mod status;
 
-pub use account::{AccountProfile, ProviderConfig};
+pub use account::{AccountProfile, ProviderConfig, SignInStep};
 pub use messages::{
-    AgentAccount, AgentUsage, ChatCursor, ChatEvent, ChatFile, ClientMessage, DeviceRoute,
-    DeviceSummary, DirEntry, EntryKind, GitChange, GitStatusInfo, HostInfo, IncompatibleAction,
-    Launcher, ModelOption, PastConversation, PermissionMode, ProviderModels, QueuedTurn,
-    RemoteConfig, RemoteDefaults, ServerMessage, SessionMode, SessionSummary, ShellSummary, Skill,
-    SkillKind, SkillScope, SlashCommand, SubAgent, ToolApproval, ToolKind, UsageWindow,
-    WorkspaceSummary,
+    AgentAccount, AgentUsage, ApprovalForm, BrowserAction, BrowserInput, BrowserInstall,
+    BrowserStatus, BrowserTab, ChatCursor, ChatEvent, ChatFile, CheckState, ClientMessage,
+    DeviceRoute, DeviceSummary, DirEntry, EntryKind, FormChoice, FormField, FormFieldKind,
+    GitChange, GitStatusInfo, HostInfo, IncompatibleAction, Launcher, LocalPort, MergeState,
+    ModelOption, ModelsRefreshFailure, PastConversation, PermissionMode, PointerAction,
+    ProviderModels, PullCommentKind, PullRequestComment, PullRequestDetail, PullRequestSummary,
+    QueuedTurn, RemoteConfig, RemoteDefaults, ReviewDecision, ServerMessage, SessionMode,
+    SessionSummary, ShellSummary, Skill, SkillKind, SkillScope, SlashCommand, SubAgent,
+    ToolApproval, ToolKind, UsageWindow, WorkspaceSummary,
 };
 pub use status::{KeepAwakeMode, Status};
 

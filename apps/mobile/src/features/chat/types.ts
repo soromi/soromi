@@ -2,6 +2,7 @@ import type { ChatRow, ToolDiffLine, ToolItem, ToolState } from '@soromi/core'
 import type { ReactNode } from 'react'
 import type {
   ChatFile,
+  FormField,
   PermissionMode,
   QueuedTurn,
   Status,
@@ -78,14 +79,33 @@ export type AgentLogNoteProps = {
 
 export type ContextProps = {
   session: string
+  /** How much of the model's context window the conversation fills, in percent. */
+  percent: number
+  /** Whether the actions can be taken: this phone is in control, online, and no turn is running. */
+  enabled: boolean
+  onDismiss: () => void
+}
+
+export type TrayProps = {
+  session: string
   /** The provider the session runs, which with its model decides how large the window is. */
   agent: string
   model: string | null
   /** How much of the window the conversation fills, when the daemon has said. */
   tokens: number | null
-  /** Whether the actions can be taken: this phone is in control, online, and no turn is running. */
-  enabled: boolean
+  agents: SubAgent[] | undefined
+  approvals: ToolApproval[] | undefined
+  queued: QueuedTurn[] | undefined
+  /** A stop holds the queue back. */
+  paused: boolean
+  inControl: boolean
+  online: boolean
+  /** A turn is running: the context cannot be compacted or cleared meanwhile. */
+  working: boolean
 }
+
+/** One part of the tray, kept apart from the next by a hairline. */
+export type TrayPart = { key: string; node: ReactNode }
 
 export type SlashMenuProps = {
   session: string
@@ -114,6 +134,21 @@ export type Clipped<T> = {
   hidden: number
 }
 
+export type QuestionProps = {
+  session: string
+  /** An approval with a `form`: an MCP server asking for input. */
+  approval: ToolApproval
+  /** Only the device in control can answer. */
+  enabled: boolean
+}
+
+export type QuestionFieldProps = {
+  field: FormField
+  value: string
+  enabled: boolean
+  onChange: (name: string, value: string) => void
+}
+
 export type ApprovalProps = {
   session: string
   approval: ToolApproval
@@ -129,6 +164,8 @@ export type ComposerProps = {
   working: boolean
   inControl: boolean
   online: boolean
+  /** Over the box, coming out of its top edge: the tray. */
+  header?: ReactNode
   /** Under the box, above the home indicator: the workspace's usage. */
   footer?: ReactNode
 }
@@ -283,13 +320,15 @@ export type ChatConfig = {
   }
   agent: {
     title: string
-    /** Asked before switching: it starts the conversation over. */
+    /** Asked before switching: the conversation starts over, or carries on under another account. */
     confirm: {
       title: string
       /** Before the agent's name. */
       lead: string
-      /** After it. */
+      /** After it, when the conversation starts over. */
       trail: string
+      /** After it, when it carries on. */
+      carry: string
       cancel: string
       confirm: string
     }
@@ -301,6 +340,18 @@ export type ChatConfig = {
     deny: string
     /** How much of what is being approved is shown. */
     bodyLines: number
+  }
+  /** An MCP server asking for input. */
+  question: {
+    asks: (server: string) => string
+    accept: string
+    decline: string
+    /** For a page to open: finished there. */
+    done: string
+    openPage: string
+    /** After a field the server needs. */
+    required: string
+    detailLines: number
   }
   working: {
     separator: string

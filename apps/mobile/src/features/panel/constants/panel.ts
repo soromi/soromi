@@ -7,6 +7,7 @@ export const PANEL: PanelConfig = {
     { id: 'skills', label: 'Skills', icon: 'sparkles' },
     { id: 'git', label: 'Git', icon: 'git' },
     { id: 'terminal', label: 'Terminal', icon: 'terminal' },
+    { id: 'browser', label: 'Browser', icon: 'globe' },
   ],
   initial: 'files',
   close: 'Close the panel',

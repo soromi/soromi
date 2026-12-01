@@ -74,7 +74,7 @@ export function OverlayShell({
       {nav ? (
         <div className="flex min-h-0 flex-1">
           {nav}
-          <div className="mr-2 mb-2 min-w-0 flex-1 overflow-auto rounded-[12px] border border-[var(--soromi-border-subtle)] bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-panel)]">
+          <div className="mr-2 mb-2 min-w-0 flex-1 overflow-auto rounded-[12px] border border-[var(--soromi-border-panel)] bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-panel)]">
             {children}
           </div>
         </div>

@@ -5,6 +5,12 @@ use soromi_protocol::{Skill, SkillKind, SkillScope};
 
 use crate::providers::Provider;
 
+/// A command or skill, and where it is kept: a command's `.md` file, a skill's folder.
+struct Found {
+    skill: Skill,
+    path: PathBuf,
+}
+
 /// Lists a provider session's slash commands and skills, from the account's config dir (user scope)
 /// and each project root's per-project config folder (project scope). Empty for providers with no
 /// skills mechanism.
@@ -13,6 +19,34 @@ pub fn skills_for(
     config_dir: &Path,
     project_roots: &[PathBuf],
 ) -> Vec<Skill> {
+    let mut skills: Vec<Skill> = found(provider, config_dir, project_roots)
+        .into_iter()
+        .map(|found| found.skill)
+        .collect();
+    // One of a name and kind: the user's own, found first, over a project's.
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
+    skills.dedup_by(|a, b| a.name == b.name && a.kind == b.kind);
+    skills
+}
+
+/// Where the command or skill `skills_for` lists by this name, kind and scope is kept, if it is:
+/// what moving it to the Trash removes.
+pub fn location(
+    provider: &dyn Provider,
+    config_dir: &Path,
+    project_roots: &[PathBuf],
+    skill: (&str, SkillKind, SkillScope),
+) -> Option<PathBuf> {
+    let (name, kind, scope) = skill;
+    found(provider, config_dir, project_roots)
+        .into_iter()
+        .find(|found| {
+            found.skill.name == name && found.skill.kind == kind && found.skill.scope == scope
+        })
+        .map(|found| found.path)
+}
+
+fn found(provider: &dyn Provider, config_dir: &Path, project_roots: &[PathBuf]) -> Vec<Found> {
     match provider.skill_dirs() {
         Some((project_dir, commands_dir)) => {
             scan(config_dir, project_roots, project_dir, commands_dir)
@@ -21,15 +55,16 @@ pub fn skills_for(
     }
 }
 
-/// Scans an agent's commands and skills. `project_roots` are the folders the session runs at
-/// (the selected work folders, not just the workspace root). `project_dir` is the per-project
-/// config folder (e.g. `.claude`); `commands_dir` is the slash-command folder name. Read-only.
+/// Scans an agent's commands and skills, user's first. `project_roots` are the folders the
+/// session runs at (the selected work folders, not just the workspace root). `project_dir` is the
+/// per-project config folder (e.g. `.claude`); `commands_dir` is the slash-command folder name.
+/// Read-only.
 fn scan(
     config_dir: &Path,
     project_roots: &[PathBuf],
     project_dir: &str,
     commands_dir: &str,
-) -> Vec<Skill> {
+) -> Vec<Found> {
     let mut skills = Vec::new();
     collect_commands(
         &config_dir.join(commands_dir),
@@ -49,13 +84,11 @@ fn scan(
             &mut skills,
         );
     }
-    skills.sort_by(|a, b| a.name.cmp(&b.name));
-    skills.dedup_by(|a, b| a.name == b.name && a.kind == b.kind);
     skills
 }
 
 /// Slash commands: `*.md` files, invoked as `/<stem>`.
-fn collect_commands(dir: &Path, scope: SkillScope, out: &mut Vec<Skill>) {
+fn collect_commands(dir: &Path, scope: SkillScope, out: &mut Vec<Found>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -70,17 +103,20 @@ fn collect_commands(dir: &Path, scope: SkillScope, out: &mut Vec<Skill>) {
         let description = fs::read_to_string(&path)
             .ok()
             .and_then(|content| frontmatter(&content, "description"));
-        out.push(Skill {
-            name: name.to_string(),
-            description,
-            kind: SkillKind::Command,
-            scope,
+        out.push(Found {
+            skill: Skill {
+                name: name.to_string(),
+                description,
+                kind: SkillKind::Command,
+                scope,
+            },
+            path,
         });
     }
 }
 
 /// Skills: `<dir>/<name>/SKILL.md`, with `name`/`description` frontmatter.
-fn collect_skills(dir: &Path, scope: SkillScope, out: &mut Vec<Skill>) {
+fn collect_skills(dir: &Path, scope: SkillScope, out: &mut Vec<Found>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -98,11 +134,14 @@ fn collect_skills(dir: &Path, scope: SkillScope, out: &mut Vec<Skill>) {
                 .to_string_lossy()
                 .into_owned()
         });
-        out.push(Skill {
-            name,
-            description: frontmatter(&content, "description"),
-            kind: SkillKind::Skill,
-            scope,
+        out.push(Found {
+            skill: Skill {
+                name,
+                description: frontmatter(&content, "description"),
+                kind: SkillKind::Skill,
+                scope,
+            },
+            path,
         });
     }
 }
@@ -165,6 +204,31 @@ mod tests {
         let reviewer = skills.iter().find(|s| s.name == "reviewer").unwrap();
         assert_eq!(reviewer.kind, SkillKind::Skill);
         assert_eq!(reviewer.scope, SkillScope::Project);
+    }
+
+    #[test]
+    fn a_listed_skill_is_found_where_it_is_kept() {
+        let config = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        fs::create_dir_all(config.path().join("commands")).unwrap();
+        fs::write(config.path().join("commands/deploy.md"), "").unwrap();
+        // Named in its frontmatter, kept under another folder name.
+        let folder = root.path().join(".claude/skills/ai-elements-1.2");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("SKILL.md"), "---\nname: ai-elements\n---\n").unwrap();
+        let roots = [root.path().to_path_buf()];
+        let claude = &crate::providers::claude::Claude;
+
+        let skill = ("ai-elements", SkillKind::Skill, SkillScope::Project);
+        assert_eq!(location(claude, config.path(), &roots, skill), Some(folder));
+        let command = ("deploy", SkillKind::Command, SkillScope::User);
+        assert_eq!(
+            location(claude, config.path(), &roots, command),
+            Some(config.path().join("commands/deploy.md"))
+        );
+        // Not under the scope it was asked for: not this one.
+        let elsewhere = ("deploy", SkillKind::Command, SkillScope::Project);
+        assert_eq!(location(claude, config.path(), &roots, elsewhere), None);
     }
 
     #[test]

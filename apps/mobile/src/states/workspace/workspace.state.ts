@@ -29,6 +29,7 @@ export const WorkspaceStore = create<WorkspaceType>()((set) => ({
   groups: { collapsed: {} },
   renames: { to: {} },
   shells: { active: {} },
+  browser: { active: {} },
   browse: { listing: null },
   actions: {
     setCollapsed: (workspace, collapsed) =>
@@ -149,6 +150,10 @@ export const WorkspaceStore = create<WorkspaceType>()((set) => ({
     selectShell: (workspace, id) =>
       set((state) => ({
         shells: { ...state.shells, active: { ...state.shells.active, [workspace]: id } },
+      })),
+    selectBrowserTab: (workspace, id) =>
+      set((state) => ({
+        browser: { ...state.browser, active: { ...state.browser.active, [workspace]: id } },
       })),
   },
 }))

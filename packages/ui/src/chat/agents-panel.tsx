@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 
+//Components
+import { TRAY_BUTTON, TRAY_GHOST_BUTTON } from './composer-tray'
+
 //Utils
 import { cn } from '../lib/utils'
 
@@ -52,10 +55,10 @@ const Chevron = ({ open }: { open: boolean }) => (
 )
 
 /**
- * The "N agents working in the background" panel shown over the chat composer while the agent has
- * live sub-agents (`Task` calls). Collapsed by default; expands to a list of each sub-agent with its
- * elapsed time. `onStop` interrupts the turn (stopping the background work). With `onOpen`, a
- * sub-agent whose log can be asked for (it has an `id`) opens it on a click.
+ * The "N agents working in the background" part of the tab over the chat composer, while the agent
+ * has live sub-agents (`Task` calls). Collapsed by default; expands to a list of each sub-agent
+ * with its elapsed time. `onStop` interrupts the turn (stopping the background work). With
+ * `onOpen`, a sub-agent whose log can be asked for (it has an `id`) opens it on a click.
  */
 export function AgentsPanel({
   subagents,
@@ -72,17 +75,13 @@ export function AgentsPanel({
   if (subagents.length === 0) return null
 
   return (
-    <div className="mb-2 flex flex-col gap-2">
-      <div className="flex items-center gap-3 rounded-[12px] border border-[var(--soromi-border)] px-4 py-3">
+    <div className="flex flex-col">
+      <div className="flex items-center gap-2.5 py-2 pr-2 pl-3.5">
         <span className="h-2 w-2 flex-none rounded-full bg-[var(--soromi-warn)]" />
-        <span className="flex-1 truncate font-medium text-[14px] text-[var(--soromi-text)]">
+        <span className="flex-1 truncate font-medium text-[13px] text-[var(--soromi-text)]">
           {subagents.length} {subagents.length === 1 ? 'agent' : 'agents'} working in the background
         </span>
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="inline-flex cursor-pointer appearance-none items-center gap-1.5 border-none bg-transparent font-medium text-[13.5px] text-[var(--soromi-text-faint)] transition-colors hover:text-[var(--soromi-text-dim)]"
-        >
+        <button type="button" onClick={() => setOpen((o) => !o)} className={TRAY_GHOST_BUTTON}>
           {open ? 'Hide' : 'Show'}
           <Chevron open={open} />
         </button>
@@ -90,7 +89,10 @@ export function AgentsPanel({
           <button
             type="button"
             onClick={onStop}
-            className="cursor-pointer appearance-none rounded-lg border border-[var(--soromi-border)] bg-transparent px-3 py-1.5 font-medium text-[13.5px] text-[var(--soromi-text-dim)] transition-colors hover:border-[var(--soromi-danger-soft)] hover:text-[var(--soromi-danger-soft)]"
+            className={cn(
+              TRAY_BUTTON,
+              'hover:border-[var(--soromi-danger-soft)] hover:bg-[var(--soromi-bg-field)] hover:text-[var(--soromi-danger-soft)]',
+            )}
           >
             Stop
           </button>
@@ -98,7 +100,7 @@ export function AgentsPanel({
       </div>
 
       {open && (
-        <div className="flex flex-col rounded-[12px] border border-[var(--soromi-border)] px-4 py-1.5">
+        <div className="flex flex-col border-[var(--soromi-border-subtle)] border-t px-3.5 py-1">
           {subagents.map((agent, index) => {
             const opens = Boolean(onOpen && agent.id)
             return (
@@ -109,7 +111,7 @@ export function AgentsPanel({
                 onClick={() => onOpen?.(agent)}
                 title={opens ? 'Show what this agent is doing' : undefined}
                 className={cn(
-                  '-mx-2 flex appearance-none items-center gap-3 rounded-lg border-none bg-transparent px-2 py-2.5 text-left',
+                  '-mx-2 flex appearance-none items-center gap-2.5 rounded-md border-none bg-transparent px-2 py-1.5 text-left',
                   opens ? 'cursor-pointer hover:bg-[var(--soromi-bg-hover)]' : 'cursor-default',
                 )}
               >
@@ -119,11 +121,11 @@ export function AgentsPanel({
                     DOT[agent.status] ?? DOT.thinking,
                   )}
                 />
-                <span className="min-w-0 flex-1 truncate text-[14px] text-[var(--soromi-text)]">
+                <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--soromi-text)]">
                   {agent.name}
                 </span>
                 {agent.started_at != null && (
-                  <span className="flex-none text-[13px] text-[var(--soromi-text-faint)] tabular-nums">
+                  <span className="flex-none text-[12.5px] text-[var(--soromi-text-faint)] tabular-nums">
                     {formatElapsed(now - agent.started_at)}
                   </span>
                 )}

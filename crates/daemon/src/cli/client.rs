@@ -105,6 +105,15 @@ impl LocalClient {
     /// to a viewport. An `Error` from the daemon ends the wait with its message.
     pub async fn answer<T>(
         &mut self,
+        pick: impl FnMut(ServerMessage) -> Option<T>,
+    ) -> anyhow::Result<T> {
+        self.answer_within(ANSWER_TIMEOUT, pick).await
+    }
+
+    /// `answer`, for a question that takes the daemon longer than most.
+    pub async fn answer_within<T>(
+        &mut self,
+        limit: Duration,
         mut pick: impl FnMut(ServerMessage) -> Option<T>,
     ) -> anyhow::Result<T> {
         let waiting = async {
@@ -126,7 +135,7 @@ impl LocalClient {
             bail!("the daemon closed the connection")
         };
 
-        tokio::time::timeout(ANSWER_TIMEOUT, waiting)
+        tokio::time::timeout(limit, waiting)
             .await
             .context("the daemon did not answer")?
     }

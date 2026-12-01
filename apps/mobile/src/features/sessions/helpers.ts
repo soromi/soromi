@@ -1,4 +1,10 @@
-import { conversationAge, runningAgents, sessionStatus, usageSummary } from '@soromi/core'
+import {
+  conversationAge,
+  runningAgents,
+  sessionLabel,
+  sessionStatus,
+  usageSummary,
+} from '@soromi/core'
 
 //Config
 import { routes } from '@/config/router'
@@ -12,14 +18,10 @@ import type { Href } from 'expo-router'
 import type { SessionsView } from '@/states/preferences/preferences.state.type'
 import type { Attention, BannerView, PendingSession, SessionSection, Tally } from './types'
 
-/** A session's name as the desktop shows it: its own title, or the account it runs under. */
-export const getSessionName = (session: SessionSummary, peers: SessionSummary[]): string => {
-  if (session.title) return session.title
-  const same = peers.filter((peer) => !peer.title && peer.account === session.account)
-  const index = same.findIndex((peer) => peer.id === session.id)
-
-  return index <= 0 ? session.account : `${session.account} ${index}`
-}
+/** A session's name as the desktop shows it: its own title, what its conversation is about, or
+ * the account it runs under. */
+export const getSessionName = (session: SessionSummary, peers: SessionSummary[]): string =>
+  sessionLabel(session, peers)
 
 /**
  * What a session is up to, in a line: what it reports doing, the agents it left running in the

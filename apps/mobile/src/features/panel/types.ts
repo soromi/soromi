@@ -2,7 +2,7 @@
 import type { IconName, SegmentedOption } from '@/components'
 
 /** The views of the panel beside a session: what the desktop keeps in its side panel. */
-export type PanelView = 'files' | 'skills' | 'git' | 'terminal'
+export type PanelView = 'files' | 'skills' | 'git' | 'terminal' | 'browser'
 
 /** One of the panel's views, as it is offered: its name is read out, its icon is shown. */
 export type PanelViewOption = SegmentedOption & { id: PanelView; icon: IconName }

@@ -58,6 +58,7 @@ mod tests {
                 effort: None,
             }],
             instructions: None,
+            color: None,
             agent: None,
             account: None,
         }];

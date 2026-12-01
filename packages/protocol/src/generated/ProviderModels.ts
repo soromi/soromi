@@ -17,4 +17,18 @@ effortLabels: { [key in string]?: string },
 /**
  * The effort the provider uses when none is set explicitly.
  */
-defaultEffort: string, };
+defaultEffort: string, 
+/**
+ * Whether a chat moved to another of the workspace's accounts for this provider takes its
+ * conversation along. When it doesn't, the chat starts a new one there.
+ */
+carriesConversation: boolean, 
+/**
+ * What last listed these models, e.g. `Claude Code 2.1.310`: the agent installed on the
+ * computer, asked with `RefreshModels`. Absent while the list is Soromi's own.
+ */
+listedBy?: string, 
+/**
+ * When the agent listed them, in Unix seconds. Absent while the list is Soromi's own.
+ */
+refreshedAt?: number, };

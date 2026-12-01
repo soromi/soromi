@@ -14,6 +14,7 @@ type ElectronHost = {
   focusWindow: () => Promise<void>
   setAppearance: (appearance: 'dark' | 'light') => void
   onNotificationClick: (handler: (workspace: string | null, session: string | null) => void) => void
+  watchPresence: (handler: (here: boolean) => void) => () => void
   showNotification: (
     title: string,
     body: string,
@@ -33,6 +34,15 @@ const electron: ElectronHost | undefined =
  */
 export function setAppearance(appearance: 'dark' | 'light') {
   electron?.setAppearance(appearance)
+}
+
+/**
+ * Follows whether someone is using this computer, in any app (the shell watches its idle time, its
+ * lock and its sleep): `handler` hears it once to start and again each time it changes. Outside the
+ * shell nothing is known and it is never called. Returns the way to stop.
+ */
+export function watchPresence(handler: (here: boolean) => void): () => void {
+  return electron ? electron.watchPresence(handler) : () => {}
 }
 
 /** Opens a URL in the user's browser, falling back to a new tab in the browser. */

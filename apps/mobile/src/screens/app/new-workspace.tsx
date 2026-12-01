@@ -13,6 +13,7 @@ import { defineStyles, useThemedStyles } from '@/config/theme'
 //Features
 import { LinkBanner } from '@/features/layout/components/link-banner'
 import { ChoiceField } from '@/features/workspaces/components/choice-field'
+import { NewAccountSheet } from '@/features/workspaces/components/new-account'
 import { Field } from '@/features/workspaces/components/field'
 import { FoldersField } from '@/features/workspaces/components/folders-field'
 
@@ -50,6 +51,7 @@ export const NewWorkspaceScreen = () => {
   const [folders, setFolders] = useState<string[]>([])
   const [agent, setAgent] = useState<string>(SETUP_AGENTS[0])
   const [account, setAccount] = useState(DEFAULT_ACCOUNT)
+  const [creating, setCreating] = useState(false)
 
   const accounts = useMemo(() => toChoices(accountChoices(profiles, agent)), [profiles, agent])
   // The one folder picked holds a workspace's own description: it can be used as it says.
@@ -65,6 +67,13 @@ export const NewWorkspaceScreen = () => {
   )
 
   const handleDone = useCallback(() => router.back(), [router])
+
+  const handleNewAccount = useCallback(() => setCreating(true), [])
+  const handleCreated = useCallback((created: string) => {
+    setCreating(false)
+    setAccount(created)
+  }, [])
+  const handleCreateClose = useCallback(() => setCreating(false), [])
 
   const handleCreate = useCallback(() => {
     const message = createSpaceMessage({ name, folders, agent, account })
@@ -125,7 +134,19 @@ export const NewWorkspaceScreen = () => {
             choices={accounts}
             onChange={setAccount}
           />
+          <Button
+            variant="plain"
+            label={WORKSPACES.newAccount.action}
+            onPress={handleNewAccount}
+            style={styles.newAccount}
+          />
         </Field>
+        <NewAccountSheet
+          visible={creating}
+          agent={agent}
+          onCreated={handleCreated}
+          onClose={handleCreateClose}
+        />
         {request.error && (
           <Text variant="bodySm" tone="danger">
             {request.error}
@@ -151,4 +172,5 @@ const makeStyles = defineStyles((theme) => ({
     gap: theme.spacing.lg,
     padding: theme.spacing.lg,
   },
+  newAccount: { alignSelf: 'flex-start' },
 }))

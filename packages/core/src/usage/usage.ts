@@ -26,8 +26,16 @@ export const usageAgentName = (agent: string): string => AGENTS[agent]?.name ?? 
 /** Where an agent's plan is managed, `null` for one with no such page. */
 export const usageManageUrl = (agent: string): string | null => AGENTS[agent]?.manageUrl ?? null
 
-/** A usage window's name: `Weekly` for `7d`; one not known keeps the daemon's label. */
-export const usageWindowLabel = (label: string): string => WINDOWS[label] ?? label
+/** How a window scoped to one model or surface is labelled: `7d · Fable`, the week on Fable. */
+const SCOPED_WEEK = '7d · '
+
+/**
+ * A usage window's name: `Weekly` for `7d`, `Weekly · Fable` for the week on one model; one not
+ * known keeps the daemon's label.
+ */
+export const usageWindowLabel = (label: string): string =>
+  WINDOWS[label] ??
+  (label.startsWith(SCOPED_WEEK) ? `${WINDOWS['7d']} · ${label.slice(SCOPED_WEEK.length)}` : label)
 
 /** How full a window is, from 0 to 1, for a bar: the daemon's percent can run past 100. */
 export const usageFill = (percent: number): number => Math.min(1, Math.max(0, percent / 100))

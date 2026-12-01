@@ -5,7 +5,7 @@
 //! (the `can_use_tool` control channel) and streaming deltas land in later phases. See
 //! `plans/headless-agent-chat.md`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,8 @@ use tokio::task::AbortHandle;
 use std::path::Path;
 
 use soromi_protocol::{
-    ChatEvent, ChatFile, PermissionMode, SlashCommand, Status, SubAgent, ToolApproval, ToolKind,
+    ApprovalForm, ChatEvent, ChatFile, FormFieldKind, PermissionMode, SlashCommand, Status,
+    SubAgent, ToolApproval, ToolKind,
 };
 
 use crate::providers::{ChatFrame, Provider};
@@ -171,6 +172,7 @@ impl StreamJsonSession {
             status_tx.clone(),
             delta.clone(),
             approval_tx.clone(),
+            resolved_tx.clone(),
             pending.clone(),
             interrupted.clone(),
             active_subagents.clone(),
@@ -280,15 +282,24 @@ impl StreamJsonSession {
     }
 
     /// Answers a pending tool approval: writes the `control_response` the CLI is blocked on. `allow`
-    /// echoes the original input as `updatedInput`; a deny sends a short message. The turn resumes.
-    pub async fn respond_approval(&self, request_id: &str, allow: bool) {
+    /// echoes the original input as `updatedInput`; a deny sends a short message. An MCP server's
+    /// request is accepted with what was filled in (`values`), or declined. The turn resumes.
+    pub async fn respond_approval(
+        &self,
+        request_id: &str,
+        allow: bool,
+        values: Option<&BTreeMap<String, String>>,
+    ) {
         let Some(entry) = self.pending.lock().unwrap().remove(request_id) else {
             return;
         };
-        let decision = if allow {
-            json!({ "behavior": "allow", "updatedInput": entry.input })
-        } else {
-            json!({ "behavior": "deny", "message": "The user denied this tool." })
+        let decision = match (&entry.approval.form, allow) {
+            (Some(form), true) => {
+                json!({ "action": "accept", "content": form_answer(form, values) })
+            }
+            (Some(_), false) => json!({ "action": "decline" }),
+            (None, true) => json!({ "behavior": "allow", "updatedInput": entry.input }),
+            (None, false) => json!({ "behavior": "deny", "message": "The user denied this tool." }),
         };
         let response = json!({
             "type": "control_response",
@@ -441,6 +452,42 @@ impl Drop for StreamJsonSession {
     }
 }
 
+/// What an MCP server is sent back for its form: each field's value, as text from the viewport (or
+/// its default), turned into the type the server asked for. One sent without any values is a yes
+/// from somewhere that shows no form (a banner's Allow): a lone box to check is checked.
+fn form_answer(form: &ApprovalForm, values: Option<&BTreeMap<String, String>>) -> Value {
+    let mut content = serde_json::Map::new();
+    let lone_box = form.fields.len() == 1 && form.fields[0].kind == FormFieldKind::Boolean;
+    for field in &form.fields {
+        let given = values.and_then(|values| values.get(&field.name)).cloned();
+        let raw = match (given, values) {
+            (Some(text), _) => text,
+            (None, None) if lone_box => "true".to_string(),
+            (None, _) => field.default.clone().unwrap_or_default(),
+        };
+        let raw = raw.trim();
+        let value = match field.kind {
+            FormFieldKind::Boolean => Value::Bool(raw == "true"),
+            _ if raw.is_empty() => continue,
+            FormFieldKind::Integer => match raw.parse::<i64>() {
+                Ok(number) => json!(number),
+                Err(_) => continue,
+            },
+            FormFieldKind::Number => match raw
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+            {
+                Some(number) => Value::Number(number),
+                None => continue,
+            },
+            FormFieldKind::Text | FormFieldKind::Choice => Value::String(raw.to_string()),
+        };
+        content.insert(field.name.clone(), value);
+    }
+    Value::Object(content)
+}
+
 /// Follows the child's stdout, classifying each JSON frame and publishing the results.
 #[allow(clippy::too_many_arguments)]
 fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
@@ -450,6 +497,7 @@ fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
     status_tx: Arc<watch::Sender<Status>>,
     delta: Arc<DeltaStream>,
     approval_tx: broadcast::Sender<ToolApproval>,
+    resolved_tx: broadcast::Sender<String>,
     pending: Arc<Mutex<HashMap<String, Pending>>>,
     interrupted: Arc<AtomicBool>,
     active_subagents: Arc<Mutex<Subagents>>,
@@ -560,16 +608,20 @@ fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
                     let _ = status_tx.send(status);
                 }
                 ChatFrame::Approval(approval, input) => {
+                    let approval = *approval;
                     // Enforce the permission mode on our side (the CLI routes every tool here): bypass
                     // allows everything, auto-accept allows edits. Otherwise surface it to the user.
                     let mode = permission_mode.lock().map(|m| *m).unwrap_or_default();
-                    let auto_allow = match mode {
-                        PermissionMode::BypassPermissions => true,
-                        PermissionMode::AcceptEdits => {
-                            matches!(approval.kind, ToolKind::Edit | ToolKind::Write)
-                        }
-                        _ => false,
-                    };
+                    // An MCP server's question is the person's to answer, whatever the mode: it is
+                    // not a tool asking to run, and accepting it blind fills in its form blind.
+                    let auto_allow = approval.form.is_none()
+                        && match mode {
+                            PermissionMode::BypassPermissions => true,
+                            PermissionMode::AcceptEdits => {
+                                matches!(approval.kind, ToolKind::Edit | ToolKind::Write)
+                            }
+                            _ => false,
+                        };
                     if auto_allow {
                         let response = json!({
                             "type": "control_response",
@@ -602,6 +654,19 @@ fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
                         settle_subagents();
                     }
                 }
+                ChatFrame::Withdrawn(id) => {
+                    let removed = pending.lock().ok().and_then(|mut map| {
+                        let removed = map.remove(&id);
+                        removed.map(|_| map.is_empty())
+                    });
+                    if let Some(none_left) = removed {
+                        let _ = resolved_tx.send(id);
+                        // Nothing else waits on the person: the agent carries on.
+                        if none_left {
+                            let _ = status_tx.send(Status::Thinking);
+                        }
+                    }
+                }
                 ChatFrame::Commands(list) => {
                     // The provider already annotated each command — publish once (the set is fixed).
                     let _ = commands_tx.send(list);
@@ -624,6 +689,7 @@ mod tests {
     use super::*;
     use crate::providers::ChatFrame;
     use crate::sessions::chat_log::LogFrame;
+    use soromi_protocol::FormField;
 
     fn claude() -> &'static dyn Provider {
         crate::providers::provider("claude").expect("claude provider")
@@ -678,6 +744,130 @@ mod tests {
         assert_eq!(text, "look at this");
         // Announced without the picture's bytes, which are asked for separately.
         assert!(files[0].deferred && files[0].data.is_empty());
+    }
+
+    /// Waits up to five seconds for `check` to hold.
+    async fn eventually(check: impl Fn() -> bool) -> bool {
+        for _ in 0..100 {
+            if check() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn an_mcp_servers_question_waits_for_the_person_even_when_tools_need_no_asking() {
+        let out = tempfile::tempdir().unwrap();
+        let answer = out.path().join("answer.json");
+        let script = format!(
+            r#"read init
+printf '%s\n' '{{"type":"control_request","request_id":"e1","request":{{"subtype":"elicitation","mcp_server_name":"tablepro","message":"Allow a query on Stg?","mode":"form","requested_schema":{{"type":"object","properties":{{"approve":{{"type":"boolean","title":"Approve"}}}},"required":["approve"]}},"property_order":["approve"]}}}}'
+read answer
+printf '%s\n' "$answer" > '{}'
+sleep 5"#,
+            answer.display()
+        );
+        let chat = StreamJsonSession::spawn(
+            claude(),
+            "/bin/sh",
+            &["-c".to_string(), script],
+            "/",
+            None,
+            Vec::new(),
+            PermissionMode::BypassPermissions,
+        )
+        .expect("the agent starts");
+
+        assert!(eventually(|| !chat.approval_snapshot().is_empty()).await);
+        let asked = chat.approval_snapshot().remove(0);
+        assert_eq!(asked.name, "tablepro");
+        assert_eq!(asked.form.as_ref().unwrap().fields[0].name, "approve");
+        assert_eq!(*chat.subscribe_status().borrow(), Status::WaitingInput);
+
+        // A banner's Allow: no values, so the lone box is checked.
+        chat.respond_approval("e1", true, None).await;
+        assert!(eventually(|| answer.exists()).await);
+        let sent: Value =
+            serde_json::from_str(std::fs::read_to_string(&answer).unwrap().trim()).unwrap();
+        assert_eq!(
+            sent,
+            json!({
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": "e1",
+                    "response": { "action": "accept", "content": { "approve": true } },
+                },
+            })
+        );
+        assert!(chat.approval_snapshot().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_the_agent_takes_back_leaves_nothing_to_answer() {
+        let chat = session(
+            r#"read init
+printf '%s\n' '{"type":"control_request","request_id":"t1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}'
+sleep 0.5
+printf '%s\n' '{"type":"control_cancel_request","request_id":"t1"}'
+sleep 5"#,
+        );
+        let mut resolved = chat.subscribe_resolved();
+
+        assert!(eventually(|| !chat.approval_snapshot().is_empty()).await);
+        let gone = tokio::time::timeout(Duration::from_secs(5), resolved.recv())
+            .await
+            .expect("it is withdrawn")
+            .unwrap();
+        assert_eq!(gone, "t1");
+        assert!(chat.approval_snapshot().is_empty());
+        assert_eq!(*chat.subscribe_status().borrow(), Status::Thinking);
+    }
+
+    #[test]
+    fn what_is_filled_in_goes_back_as_the_types_the_server_asked_for() {
+        let field = |name: &str, kind, default: Option<&str>| FormField {
+            name: name.into(),
+            title: None,
+            description: None,
+            kind,
+            required: false,
+            default: default.map(str::to_string),
+            choices: Vec::new(),
+        };
+        let form = ApprovalForm {
+            server: "deploy".into(),
+            message: "Where to?".into(),
+            url: None,
+            fields: vec![
+                field("count", FormFieldKind::Integer, Some("2")),
+                field("ratio", FormFieldKind::Number, None),
+                field("region", FormFieldKind::Choice, None),
+                field("dry", FormFieldKind::Boolean, None),
+                field("note", FormFieldKind::Text, None),
+            ],
+        };
+        let values: BTreeMap<String, String> = [
+            ("ratio", "0.5"),
+            ("region", "eu"),
+            ("dry", "false"),
+            ("note", "  "),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+
+        assert_eq!(
+            form_answer(&form, Some(&values)),
+            json!({ "count": 2, "ratio": 0.5, "region": "eu", "dry": false })
+        );
+        // Without values, only defaults go, and a box that is not alone stays unchecked.
+        assert_eq!(
+            form_answer(&form, None),
+            json!({ "count": 2, "dry": false })
+        );
     }
 
     #[test]

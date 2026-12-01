@@ -22,6 +22,7 @@ export const makeStyles = defineStyles((theme) => ({
   secondary: { backgroundColor: theme.surface.active },
   warn: { backgroundColor: theme.surface.warn },
   plain: { paddingHorizontal: 0, paddingVertical: 0 },
+  label: { textAlign: 'center' },
   pressed: { opacity: 0.7 },
   disabled: { opacity: 0.4 },
 }))

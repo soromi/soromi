@@ -124,13 +124,82 @@ fn keychain_service(config_dir: &Path) -> String {
     format!("{BASE}-{suffix}")
 }
 
-/// Parses Claude's usage response. Each window carries `utilization` (already a 0-100 percent) and
-/// `resets_at` (an ISO 8601 instant). Missing windows are skipped rather than failing the whole
-/// parse, so a schema that gains or drops a window still shows what it can.
+/// Parses Claude's usage response: its list of limits (`limits`) where it has one, which also
+/// carries a week's limit on a single model, and otherwise its fixed windows (`five_hour`,
+/// `seven_day`). Each says how full it is (a 0-100 percent) and when it resets (an ISO 8601
+/// instant). Anything missing is skipped rather than failing the whole parse, so a schema that
+/// gains or drops a limit still shows what it can.
 pub(super) fn parse(body: &[u8]) -> Option<AgentUsage> {
     let value: Value = serde_json::from_slice(body).ok()?;
 
-    let windows = WINDOWS
+    let windows = from_limits(&value)
+        .filter(|windows| !windows.is_empty())
+        .unwrap_or_else(|| from_windows(&value));
+    if windows.is_empty() {
+        return None;
+    }
+
+    Some(AgentUsage {
+        agent: "claude".to_string(),
+        plan: None,
+        windows,
+        note: None,
+    })
+}
+
+/// The list of limits: the session's, the week's, and the week's on one model (a Team seat can
+/// have only that one, with `seven_day` empty). The session comes first, as the fixed windows have
+/// it: it is the one a compact display shows.
+fn from_limits(value: &Value) -> Option<Vec<UsageWindow>> {
+    let limits = value.get("limits")?.as_array()?;
+    let mut ranked: Vec<(u8, UsageWindow)> = limits
+        .iter()
+        .filter_map(|limit| {
+            let percent = limit.get("percent")?.as_f64()?;
+            let group = limit
+                .get("group")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let (rank, label) = match (group, scope_name(limit)) {
+                ("session", _) => (0, "5h".to_string()),
+                ("weekly", None) => (1, "7d".to_string()),
+                ("weekly", Some(name)) => (2, format!("7d · {name}")),
+                ("", _) => return None,
+                (other, _) => (3, other.to_string()),
+            };
+            let resets_at = limit
+                .get("resets_at")
+                .and_then(Value::as_str)
+                .and_then(parse_iso);
+            Some((
+                rank,
+                UsageWindow {
+                    label,
+                    percent,
+                    resets_at,
+                },
+            ))
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    Some(ranked.into_iter().map(|(_, window)| window).collect())
+}
+
+/// What a limit is scoped to, by the name Claude gives it: a model ("Fable"), or a surface.
+fn scope_name(limit: &Value) -> Option<String> {
+    [
+        "/scope/model/display_name",
+        "/scope/surface/display_name",
+        "/scope/surface",
+    ]
+    .iter()
+    .find_map(|pointer| limit.pointer(pointer).and_then(Value::as_str))
+    .map(str::to_string)
+}
+
+/// The fixed windows of an older response.
+fn from_windows(value: &Value) -> Vec<UsageWindow> {
+    WINDOWS
         .iter()
         .filter_map(|(key, label)| {
             let window = value.get(key)?;
@@ -146,18 +215,7 @@ pub(super) fn parse(body: &[u8]) -> Option<AgentUsage> {
                 resets_at,
             })
         })
-        .collect::<Vec<_>>();
-
-    if windows.is_empty() {
-        return None;
-    }
-
-    Some(AgentUsage {
-        agent: "claude".to_string(),
-        plan: None,
-        windows,
-        note: None,
-    })
+        .collect()
 }
 
 /// Parses an ISO 8601 / RFC 3339 instant into unix seconds.
@@ -184,6 +242,48 @@ mod tests {
         assert_eq!(usage.windows[0].label, "5h");
         assert_eq!(usage.windows[0].percent, 42.5);
         assert!(usage.windows[0].resets_at.unwrap() > 0.0);
+    }
+
+    #[test]
+    fn a_team_seat_shows_its_week_on_one_model() {
+        // As a Team seat answers: no `seven_day`, the week's limit scoped to one model instead.
+        let body = br#"{
+            "five_hour": { "utilization": 52.0, "resets_at": "2026-10-28T08:00:00.072793+00:00" },
+            "seven_day": null,
+            "limits": [
+                { "kind": "weekly_scoped", "group": "weekly", "percent": 0,
+                  "resets_at": "2026-11-03T03:00:00+00:00",
+                  "scope": { "model": { "id": null, "display_name": "Fable" }, "surface": null },
+                  "is_active": false },
+                { "kind": "session", "group": "session", "percent": 52,
+                  "resets_at": "2026-10-28T08:00:00.072793+00:00", "scope": null, "is_active": true }
+            ]
+        }"#;
+
+        let usage = parse(body).unwrap();
+        let labels: Vec<_> = usage.windows.iter().map(|w| w.label.as_str()).collect();
+        // The session first, whatever order the list came in.
+        assert_eq!(labels, ["5h", "7d · Fable"]);
+        assert_eq!(usage.windows[0].percent, 52.0);
+        assert_eq!(usage.windows[1].percent, 0.0);
+        assert!(usage.windows[1].resets_at.unwrap() > usage.windows[0].resets_at.unwrap());
+    }
+
+    #[test]
+    fn a_plan_with_both_weeks_lists_the_whole_week_before_one_models() {
+        let body = br#"{ "limits": [
+            { "group": "weekly", "percent": 30, "scope": { "model": { "display_name": "Sonnet" } } },
+            { "group": "weekly", "percent": 12, "scope": null },
+            { "group": "session", "percent": 5, "scope": null }
+        ] }"#;
+
+        let labels: Vec<_> = parse(body)
+            .unwrap()
+            .windows
+            .into_iter()
+            .map(|w| w.label)
+            .collect();
+        assert_eq!(labels, ["5h", "7d", "7d · Sonnet"]);
     }
 
     #[test]

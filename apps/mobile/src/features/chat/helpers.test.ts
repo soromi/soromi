@@ -6,6 +6,9 @@ import {
   getAgentElapsed,
   getAgentsLabel,
   getContextMessage,
+  getFormValues,
+  getLoneBox,
+  isFormMissing,
   getElapsedSeconds,
   getFetchKey,
   getImageUri,
@@ -26,7 +29,7 @@ import {
 
 //Type
 import type { ProviderModels } from '@soromi/core'
-import type { ChatEvent } from '@soromi/protocol'
+import type { ChatEvent, FormField } from '@soromi/protocol'
 import type { Attachment } from '@/states/chat/chat.state.type'
 
 const says = (text: string): ChatEvent => ({ kind: 'assistant', text })
@@ -158,6 +161,7 @@ test('the default model has a key of its own, and is found by it', () => {
     effortLevels: [],
     effortLabels: {},
     defaultEffort: '',
+    carriesConversation: false,
   }
 
   expect(findModel(models, toModelKey(null))?.label).toBe('Default')
@@ -166,8 +170,56 @@ test('the default model has a key of its own, and is found by it', () => {
 })
 
 test('switching agent says which one, and that the conversation starts over', () => {
-  const message = getSwitchMessage({ agent: 'codex', accountLabel: 'work', label: 'Codex' })
+  const message = getSwitchMessage({ agent: 'codex', accountLabel: 'work', label: 'Codex' }, false)
 
   expect(message).toContain('Codex (work)')
   expect(message).toContain('new conversation')
+})
+
+test('moving to another account of an agent that carries it says the conversation goes on', () => {
+  const message = getSwitchMessage(
+    { agent: 'claude', accountLabel: 'Bookr2', label: 'Claude' },
+    true,
+  )
+
+  expect(message).toContain('Claude (Bookr2)')
+  expect(message).toContain('this conversation')
+  expect(message).not.toContain('new conversation')
+})
+
+const field = (
+  name: string,
+  kind: FormField['kind'],
+  extra: Partial<FormField> = {},
+): FormField => ({
+  name,
+  kind,
+  required: false,
+  choices: [],
+  ...extra,
+})
+
+test('a server’s form starts at its defaults, a box unchecked and a choice at its first', () => {
+  const fields = [
+    field('approve', 'boolean'),
+    field('count', 'integer', { default: '2' }),
+    field('region', 'choice', { choices: [{ value: 'eu', label: 'Europe' }] }),
+    field('note', 'text'),
+  ]
+  expect(getFormValues(fields)).toEqual({ approve: 'false', count: '2', region: 'eu', note: '' })
+})
+
+test('a lone box is a yes or no, answered by the buttons', () => {
+  expect(getLoneBox([field('approve', 'boolean')])?.name).toBe('approve')
+  expect(getLoneBox([field('approve', 'boolean'), field('note', 'text')])).toBeNull()
+  expect(getLoneBox([field('note', 'text')])).toBeNull()
+})
+
+test('a form cannot be sent while something it needs is empty', () => {
+  const fields = [
+    field('note', 'text', { required: true }),
+    field('ok', 'boolean', { required: true }),
+  ]
+  expect(isFormMissing(fields, { note: ' ', ok: 'false' })).toBe(true)
+  expect(isFormMissing(fields, { note: 'ship it', ok: 'false' })).toBe(false)
 })

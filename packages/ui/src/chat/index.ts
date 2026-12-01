@@ -4,8 +4,7 @@
 
 export { AgentLogView } from './agent-log'
 export type { AgentLogViewProps } from './agent-log'
-export { AgentSelect } from './agent-select'
-export type { AgentOption } from './agent-select'
+export type { AgentOption } from '@soromi/core'
 export { contextLimitFor, setModelCatalog } from './model-catalog'
 export { ChatView } from './chat-view'
 export type { ChatViewProps } from './chat-view'

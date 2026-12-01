@@ -44,13 +44,9 @@ app is just a viewport onto them.
 Grab the latest build for your platform from the
 [releases page](https://github.com/soromi/soromi/releases/latest):
 
-- **macOS:** the universal `.dmg` (Apple Silicon and Intel)
-- **Windows:** the `-setup.exe` installer (or the `.msi`)
-- **Linux:** the `.AppImage` (or the `.deb` / `.rpm` packages)
-
-> **Note:** macOS builds are not notarized. On first launch, open System Settings >
-> Privacy & Security and click "Open Anyway" (or right-click Soromi and choose Open).
-> Soon the builds will be signed with an Apple developer account.
+- **macOS (Apple Silicon):** `Soromi-<version>-macos-arm64.zip`. Signed with a Developer ID and
+  notarized by Apple, so it opens like any other app.
+- **Linux (x64 and arm64):** the `.deb` or `.rpm` package.
 
 ### Workspaces &amp; terminals
 
@@ -71,7 +67,10 @@ Grab the latest build for your platform from the
   click (a long press on the phone) copies a path or moves a file or folder to the Trash after
   asking; your real editor stays your editor.
 - **Skills at a click.** See your agent's commands and skills in a sidebar and drop one into the
-  terminal.
+  terminal. One you no longer want goes to the Trash from its card (a long press on the phone).
+- **Your dev server, wherever you are.** A Browser tab opens the ports listening on the computer
+  and any address, from the desktop or your phone, where `localhost` still means the computer. It
+  needs a Chromium-based browser installed there and is off until you turn it on in Settings.
 
 ### Stay in the loop
 

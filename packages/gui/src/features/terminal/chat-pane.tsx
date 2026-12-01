@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 //Packages
-import { deferredFiles, useClientStore } from '@soromi/client'
+import { deferredFiles, useClientStore, workspaceColor } from '@soromi/client'
 import { cn } from '@soromi/ui'
 import { ChatView, contextLimitFor } from '@soromi/ui/chat'
 
@@ -118,6 +118,7 @@ export function ChatPane({
         disabled={!inControl}
         placeholder="Message the agent…"
         emptyLabel="New chat — send a message to start."
+        emptyAccent={workspace ? workspaceColor(workspace.name, workspace.color) : undefined}
         onSend={(text, files) =>
           transport.send({ type: 'chat-turn', session, text, files: files ?? [] })
         }
@@ -132,8 +133,8 @@ export function ChatPane({
         onOpenAgent={(agent) => agent.id && openAgent(session, agent.id, agent.name)}
         commands={commands ?? NO_COMMANDS}
         approvals={approvals}
-        onApproval={(id, allow) =>
-          transport.send({ type: 'chat-approval-response', session, id, allow })
+        onApproval={(id, allow, values) =>
+          transport.send({ type: 'chat-approval-response', session, id, allow, values })
         }
         permissionMode={permissionMode}
         onPermissionMode={(mode) => transport.send({ type: 'chat-permission-mode', session, mode })}
@@ -148,6 +149,9 @@ export function ChatPane({
         agentOptions={agentOptions}
         onAgent={(agent, account) =>
           transport.send({ type: 'set-session-agent', session, agent, account })
+        }
+        onHandOver={(account, keep) =>
+          transport.send({ type: 'hand-over-session', session, account, keep })
         }
         contextTokens={summary?.context_tokens ?? null}
         contextLimit={contextLimit}

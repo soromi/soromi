@@ -2,6 +2,7 @@ import { ClipboardList, ShieldQuestion } from 'lucide-react'
 
 //Components
 import { Markdown } from './markdown'
+import { ServerQuestion } from './server-question'
 import { ToolCall } from './tool-call'
 
 //Types
@@ -14,7 +15,8 @@ import type { ToolApproval } from '@soromi/protocol'
  *
  * A `"plan"` approval (the daemon's provider-agnostic kind — the agent asking to leave plan mode and
  * start coding, whatever the provider calls its tool) gets its own review layout: the plan rendered
- * as markdown, with plan-shaped choices.
+ * as markdown, with plan-shaped choices. An MCP server asking for input (`form`) is a question to
+ * answer, not a tool to allow (`ServerQuestion`); allowing it sends what was filled in.
  */
 export function Approval({
   approval,
@@ -22,9 +24,13 @@ export function Approval({
   onDeny,
 }: {
   approval: ToolApproval
-  onAllow: () => void
+  onAllow: (values?: Record<string, string>) => void
   onDeny: () => void
 }) {
+  if (approval.form) {
+    return <ServerQuestion approval={approval} onAccept={onAllow} onDecline={onDeny} />
+  }
+
   if (approval.kind === 'plan') {
     return (
       <div className="rounded-[10px] border border-[var(--soromi-accent)]/45 bg-[var(--soromi-bg-inset)] p-2.5">
@@ -47,7 +53,7 @@ export function Approval({
           </button>
           <button
             type="button"
-            onClick={onAllow}
+            onClick={() => onAllow()}
             className="cursor-pointer appearance-none rounded-lg border-none bg-[var(--soromi-accent)] px-3.5 py-1.5 font-semibold text-[12.5px] text-[var(--soromi-accent-on)] hover:opacity-90"
           >
             Approve &amp; code
@@ -79,7 +85,7 @@ export function Approval({
         </button>
         <button
           type="button"
-          onClick={onAllow}
+          onClick={() => onAllow()}
           className="cursor-pointer appearance-none rounded-lg border-none bg-[var(--soromi-accent)] px-3.5 py-1.5 font-semibold text-[12.5px] text-[var(--soromi-accent-on)] hover:opacity-90"
         >
           Allow

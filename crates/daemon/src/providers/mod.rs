@@ -2,6 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use soromi_protocol::{
     AgentUsage, ChatEvent, ChatFile, ModelOption, PermissionMode, ProviderModels, SlashCommand,
@@ -11,6 +12,7 @@ use soromi_protocol::{
 pub mod claude;
 pub mod codex;
 pub mod grok;
+pub mod sign_in;
 pub mod usage;
 
 /// What one line of a provider's headless chat output means, in provider-agnostic terms. Each
@@ -24,9 +26,12 @@ pub enum ChatFrame {
     Delta(String),
     /// A turn-lifecycle change (typically `Idle` when a turn ends).
     Status(Status),
-    /// A tool is awaiting approval; the daemon parks it (with the raw `input` to echo back on allow)
-    /// and asks the user.
-    Approval(ToolApproval, Value),
+    /// A tool is awaiting approval, or an MCP server is asking for input (`ToolApproval::form`); the
+    /// daemon parks it (with the raw `input` to echo back on allow) and asks the user.
+    Approval(Box<ToolApproval>, Value),
+    /// The agent no longer waits on an approval it asked for, by its id: the request was withdrawn
+    /// (it was answered some other way, or the turn stopped).
+    Withdrawn(String),
     /// The provider's available slash commands (from its session-init frame).
     Commands(Vec<SlashCommand>),
     /// The provider's own conversation id, captured so a later turn/launch can resume it. (The
@@ -52,6 +57,10 @@ pub enum TaskSignal {
         /// does not say, which leaves what is known as it is.
         background: Option<bool>,
     },
+    /// The task `task` was sent to the background while it ran, so it outlives the tool call that
+    /// started it. The line does not say what kind of task it is (a shell command that ran past
+    /// its timeout is sent there too), so this tells only of one already known as an agent.
+    Backgrounded { task: String },
     /// The agent `task` stopped: it finished, failed, or was stopped.
     Ended {
         task: String,
@@ -141,6 +150,29 @@ pub trait Provider: Send + Sync {
         }
     }
 
+    /// The arguments of this provider's own sign-in command (after `command()`), which the daemon
+    /// runs in a terminal with the account's config dir. `here`: the person is at this computer,
+    /// where it may open the browser and finish by itself; otherwise a way that works from any
+    /// device (away from the computer it is also told of no browser, so it opens none there).
+    /// `None`: Soromi cannot sign this provider in.
+    fn sign_in_args(&self, _here: bool) -> Option<Vec<&'static str>> {
+        None
+    }
+
+    /// The arguments of this provider's own check that a login still works (after `command()`),
+    /// run with the account's config dir: it succeeds while signed in. A credential file can stay
+    /// behind a login that has expired and can no longer be refreshed, which only the provider can
+    /// tell. `None`: the credential file is all there is to go by.
+    fn sign_in_check_args(&self) -> Option<Vec<&'static str>> {
+        None
+    }
+
+    /// What its sign-in command asks of the person, read from what it has printed so far (as text,
+    /// see `sign_in::terminal_text`), once it has said all of it.
+    fn sign_in_prompt(&self, _output: &str, _here: bool) -> Option<sign_in::SignInPrompt> {
+        None
+    }
+
     /// CLI flag naming an extra working directory (one per picked folder), if the provider has one.
     fn add_dir_flag(&self) -> Option<&'static str> {
         None
@@ -178,6 +210,13 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Environment the headless chat backend needs to match what the agent offers in a terminal:
+    /// what the agent turns off by default when nobody is at its own interface. Set only where
+    /// the user's environment leaves it unset, so their own choice wins.
+    fn headless_env(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+
     /// Whether a prior conversation still exists to resume (given the account config dir + the tab's
     /// working dir). Guards against a stale id (an unused tab, a pruned conversation, a changed cwd)
     /// that would make the agent error on launch. The default assumes yes.
@@ -194,6 +233,30 @@ pub trait Provider: Send + Sync {
         _cwd: &str,
         _id: &str,
     ) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    /// Makes the conversation `id`, had in `cwd` under one account's config dir (`from`), one the
+    /// agent can resume under another's (`to`), so a tab moved to another account of the same agent
+    /// carries on with it. Replaces an older copy there: the conversation went on where it ran last.
+    /// `false` when there is nothing to take along, or the provider can't: the tab then starts a
+    /// new conversation. A copy at `to` that went on by itself is left alone unless `replace`,
+    /// which the person asks for by handing the conversation over. Must agree with
+    /// `ProviderModels::carries_conversation`.
+    fn carry_conversation(
+        &self,
+        _from: &Path,
+        _to: &Path,
+        _cwd: &str,
+        _id: &str,
+        _replace: bool,
+    ) -> io::Result<bool> {
+        Ok(false)
+    }
+
+    /// How to ask the installed agent which models it offers, so a newer one than `model_catalog`
+    /// knows shows up. `None` for an agent that can't be asked.
+    fn models_probe(&self) -> Option<ModelsProbe> {
         None
     }
 
@@ -408,11 +471,40 @@ pub(crate) fn effort_labels(pairs: &[(&str, &str)]) -> std::collections::HashMap
         .collect()
 }
 
-/// Every provider's model-picker catalog, keyed by provider key (providers with no picker are
-/// omitted). Sent to the GUI in the `ModelCatalog` message.
-pub fn all_catalogs() -> std::collections::HashMap<String, ProviderModels> {
-    PROVIDERS
-        .iter()
-        .filter_map(|p| p.model_catalog().map(|c| (p.key().to_string(), c)))
-        .collect()
+/// How to ask an installed agent which models it offers: what to run it with, a line to write to
+/// it, and how to read its answer.
+pub struct ModelsProbe {
+    pub args: &'static [&'static str],
+    pub input: Option<&'static str>,
+    /// Reads the models out of what it printed: each line as it comes, then all of it once it
+    /// ends. `None` until it has said.
+    pub read: fn(&str) -> Option<FoundModels>,
+}
+
+/// The models an agent said it offers, in its order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundModels {
+    /// The agent and its version, as the settings show it (`Claude Code 2.1.310`).
+    pub listed_by: String,
+    pub models: Vec<FoundModel>,
+}
+
+/// One of them, as it is passed to the agent and described.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundModel {
+    pub value: String,
+    pub label: String,
+    pub description: String,
+    /// The reasoning efforts it takes, lowest first; none when it takes no effort.
+    pub efforts: Vec<String>,
+    /// Its context window, when the agent says (or its name does).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_limit: Option<u32>,
+}
+
+/// Every provider Soromi knows.
+pub fn all() -> impl Iterator<Item = &'static dyn Provider> {
+    PROVIDERS.iter().copied()
 }

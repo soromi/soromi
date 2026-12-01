@@ -31,6 +31,8 @@ describe('usage', () => {
     expect(usageAgentName('grok')).toBe('grok')
     expect(usageWindowLabel('5h')).toBe('Session · 5h')
     expect(usageWindowLabel('7d')).toBe('Weekly')
+    // The week on one model, as a Team seat may have it in place of the whole week.
+    expect(usageWindowLabel('7d · Fable')).toBe('Weekly · Fable')
     expect(usageWindowLabel('30d')).toBe('30d')
     expect(usageManageUrl('codex')).toBe('https://chatgpt.com/codex/settings/usage')
     expect(usageManageUrl('grok')).toBeNull()

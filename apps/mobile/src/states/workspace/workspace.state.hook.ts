@@ -75,6 +75,12 @@ export const useWorkspaceActiveShell = (workspace: string) =>
   WorkspaceStore((state) => state.shells.active[workspace])
 
 /**
+ * @description The id of the Browser tab on screen in a workspace, if one is
+ */
+export const useWorkspaceActiveBrowserTab = (workspace: string) =>
+  WorkspaceStore((state) => state.browser.active[workspace])
+
+/**
  * @description What a workspace renamed from this phone is called now; `undefined` for one that
  * was not
  */

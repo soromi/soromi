@@ -5,6 +5,7 @@ import { app, dialog, ipcMain, shell } from 'electron'
 import { applyAppearance, isAppearance } from './appearance'
 import { markQuitting } from './lifecycle'
 import { showNativeNotification } from './notifications'
+import { isHere } from './presence'
 import { getMainWindow, showMainWindow } from './window'
 
 export function registerIpcHandlers(): void {
@@ -28,6 +29,9 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('reveal', (_event, target: string) => shell.showItemInFolder(target))
 
   ipcMain.handle('focus-window', () => showMainWindow())
+
+  // Whether someone is at the computer, for a renderer starting to follow it (see `presence`).
+  ipcMain.handle('presence', () => isHere())
 
   // The renderer's appearance changed (or it started): the window and the native parts follow, and
   // the next launch opens in it.

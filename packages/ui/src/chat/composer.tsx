@@ -4,21 +4,31 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useSta
 //Components
 import { InputGroup, InputGroupAddon } from '../components/ui/input-group'
 import { PromptInputButton, PromptInputSubmit } from '../components/ai-elements/prompt-input'
-import { AgentSelect, type AgentOption } from './agent-select'
-import { ModelSelect } from './model-select'
+import { ModelAccountMenu } from './model-account-menu'
 import { PermissionSelect } from './permission-select'
 import { RichTextInput } from './rich-input'
 import { SlashMenu } from './slash-menu'
 import { useSlashMenu } from './use-slash-menu'
 
+//Utils
+import { cn } from '../lib/utils'
+
 //Types
 import type { RichDraft, RichInputHandle } from './rich-input'
+import type { AgentOption } from '@soromi/core'
 import type { ChatFile, PermissionMode, SlashCommand } from '@soromi/protocol'
 
 // Unsent composer content per session, kept outside React (the daemon owns the session, not the UI).
 // Switching chats unmounts the pane, so this preserves your draft — text *and* inline attachment chips
 // — across the remount, restoring it when you come back and clearing it once the message is sent.
 const drafts = new Map<string, RichDraft>()
+
+/** Gives a session's composer a draft to open with: text in the box, nothing sent, for the person
+ * to change or send. For a session that is about to be shown (its pane mounts and picks it up). */
+export function setComposerDraft(key: string, text: string): void {
+  if (text.trim()) drafts.set(key, [{ text }])
+  else drafts.delete(key)
+}
 
 export interface ComposerProps {
   disabled: boolean
@@ -48,6 +58,8 @@ export interface ComposerProps {
   agent?: string
   /** Switches the chat to another agent — restarts it fresh under the new provider. */
   onAgent?: (agent: string, account?: string) => void
+  /** Hands the conversation over to another of the workspace's accounts for the same agent. */
+  onHandOver?: (account: string, keep: boolean) => void
   /** Keys the unsent draft (the session id), so it's preserved across switching chats. */
   draftKey?: string
   /** Placeholder shown while the composer is disabled (defaults to the "take control" hint). */
@@ -78,6 +90,7 @@ export function Composer({
   agentOptions,
   agent,
   onAgent,
+  onHandOver,
   draftKey,
   disabledLabel = 'Take control to reply',
 }: ComposerProps) {
@@ -139,7 +152,13 @@ export function Composer({
           onHover={slash.setSelected}
         />
       )}
-      <InputGroup className="!h-auto flex-col items-stretch overflow-hidden">
+      <InputGroup
+        className={cn(
+          // Opaque on purpose: the working field rises behind the composer, never through it.
+          '!h-auto !bg-[var(--soromi-bg-terminal)] flex-col items-stretch overflow-hidden transition-colors duration-300',
+          working && 'border-[color-mix(in_srgb,var(--soromi-amber)_55%,var(--soromi-border))]',
+        )}
+      >
         <RichTextInput
           ref={richRef}
           disabled={disabled}
@@ -174,30 +193,20 @@ export function Composer({
             >
               <Paperclip className="size-4" />
             </PromptInputButton>
-            {onModel && (
-              <ModelSelect agent={agent} model={model} effort={effort} onChange={onModel} />
-            )}
             {onPermissionMode && (
               <PermissionSelect mode={permissionMode} onChange={onPermissionMode} />
             )}
-            {onAgent && agent ? (
-              <AgentSelect
-                agent={agent}
-                account={account}
-                options={agentOptions ?? []}
-                onChange={onAgent}
-              />
-            ) : (
-              account && (
-                <span
-                  title={`This session is signed in as the "${account}" account`}
-                  className="ml-auto flex items-center gap-1.5 rounded-md bg-[var(--soromi-bg-hover)] px-2 py-1 font-medium text-[12px] text-[var(--soromi-text-dim)]"
-                >
-                  {accountIcon}
-                  {account}
-                </span>
-              )
-            )}
+            <ModelAccountMenu
+              agent={agent}
+              account={account}
+              accountIcon={accountIcon}
+              model={model}
+              effort={effort}
+              onModel={onModel}
+              agentOptions={agentOptions}
+              onAgent={onAgent}
+              onHandOver={onHandOver}
+            />
           </div>
           <div className="flex items-center gap-1">
             {showStop && (

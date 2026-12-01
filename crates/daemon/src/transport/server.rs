@@ -382,6 +382,46 @@ where
         })
     });
     tasks.extend(relay_task);
+    // Every viewport is told when the Browser tab is turned on or off, or moves to another browser.
+    let browser_task = {
+        let browser_out = out.clone();
+        let browser_link = link.clone();
+        let mut settings = hub.browser().subscribe_settings();
+        tokio::spawn(async move {
+            loop {
+                match settings.recv().await {
+                    Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+                if browser_link.is_ready()
+                    && let Ok(status) = tokio::task::spawn_blocking(crate::browser::status).await
+                {
+                    let _ = browser_out.send(ServerMessage::Browser { status });
+                }
+            }
+        })
+    };
+    tasks.push(browser_task);
+    // A refreshed list of models reaches every viewport's picker.
+    let models_task = {
+        let models_out = out.clone();
+        let models_link = link.clone();
+        let models = hub.models();
+        let mut changes = models.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match changes.recv().await {
+                    Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+                if models_link.is_ready() {
+                    let catalog = models.catalogs();
+                    let _ = models_out.send(ServerMessage::ModelCatalog { catalog });
+                }
+            }
+        })
+    };
+    tasks.push(models_task);
     let _guard = ConnectionGuard {
         hub: hub.clone(),
         viewer_id,

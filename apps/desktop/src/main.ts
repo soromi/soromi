@@ -7,9 +7,11 @@
 
 import { app } from 'electron'
 import started from 'electron-squirrel-startup'
+import { guardBrowserViews } from './shell/browser-view'
 import { startDaemon, stopDaemon } from './shell/daemon'
 import { registerIpcHandlers } from './shell/ipc'
 import { markQuitting } from './shell/lifecycle'
+import { watchPresence } from './shell/presence'
 import { registerRendererScheme, serveRenderer } from './shell/serve'
 import { ensureSingleInstance } from './shell/single-instance'
 import { createMainWindow, getMainWindow, setDevDockIcon, showMainWindow } from './shell/window'
@@ -27,6 +29,7 @@ const isPrimary = ensureSingleInstance()
 // Must run before the app is ready.
 registerRendererScheme()
 registerIpcHandlers()
+guardBrowserViews()
 
 app.whenReady().then(async () => {
   if (!isPrimary) return
@@ -36,6 +39,7 @@ app.whenReady().then(async () => {
 
   const daemon = await startDaemon()
   createMainWindow(daemon)
+  watchPresence(getMainWindow)
 
   // macOS: clicking the dock icon reopens/focuses the hidden window.
   app.on('activate', () => {

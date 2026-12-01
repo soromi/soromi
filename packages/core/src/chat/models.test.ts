@@ -30,8 +30,17 @@ const catalog = normalizeModelCatalog({
     effortLevels: ['low', 'high', 'xhigh'],
     effortLabels: { xhigh: 'Extra high', low: undefined },
     defaultEffort: 'high',
+    carriesConversation: true,
+    listedBy: 'Claude Code 2.1.310',
+    refreshedAt: 1_700_000_000,
   },
-  empty: { models: [], effortLevels: [], effortLabels: {}, defaultEffort: '' },
+  empty: {
+    models: [],
+    effortLevels: [],
+    effortLabels: {},
+    defaultEffort: '',
+    carriesConversation: false,
+  },
   gone: undefined,
 })
 
@@ -39,6 +48,9 @@ describe('normalizeModelCatalog', () => {
   it('gives the default model a null value and drops what is absent', () => {
     expect(catalog.claude.models[0].value).toBeNull()
     expect(catalog.claude.effortLabels).toEqual({ xhigh: 'Extra high' })
+    expect(catalog.claude.carriesConversation).toBe(true)
+    expect(catalog.claude.listedBy).toBe('Claude Code 2.1.310')
+    expect(catalog.empty.listedBy).toBeUndefined()
     expect(catalog.gone).toBeUndefined()
   })
 })

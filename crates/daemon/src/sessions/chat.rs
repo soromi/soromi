@@ -47,9 +47,14 @@ impl ChatSession {
             ChatSession::Exec(s) => s.interrupt().await,
         }
     }
-    pub async fn respond_approval(&self, request_id: &str, allow: bool) {
+    pub async fn respond_approval(
+        &self,
+        request_id: &str,
+        allow: bool,
+        values: Option<&std::collections::BTreeMap<String, String>>,
+    ) {
         match self {
-            ChatSession::StreamJson(s) => s.respond_approval(request_id, allow).await,
+            ChatSession::StreamJson(s) => s.respond_approval(request_id, allow, values).await,
             ChatSession::Exec(s) => s.respond_approval(request_id, allow).await,
         }
     }

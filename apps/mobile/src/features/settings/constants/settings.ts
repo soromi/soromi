@@ -75,4 +75,15 @@ export const SETTINGS: SettingsConfig = {
     cancel: 'Cancel',
     confirm: 'Unpair',
   },
+  about: {
+    open: 'About Soromi',
+    name: 'Soromi',
+    version: (version) => `Version ${version}`,
+    computer: (name) => `Soromi on ${name}`,
+    docs: 'Help & docs',
+    docsHint: 'How Soromi works, and what is new.',
+    docsOpen: 'Open',
+    docsUrl: 'https://github.com/soromi/soromi',
+    heroHeight: 220,
+  },
 }

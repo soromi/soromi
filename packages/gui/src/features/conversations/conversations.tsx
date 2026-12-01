@@ -83,7 +83,7 @@ export function Conversations({ workspace }: { workspace: string }) {
 
   return (
     <OverlayShell title={`${workspace} · Earlier conversations`}>
-      <div className="mr-2 mb-2 min-h-0 flex-1 overflow-y-auto rounded-[12px] border border-[var(--soromi-border-subtle)] bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-panel)]">
+      <div className="mr-2 mb-2 min-h-0 flex-1 overflow-y-auto rounded-[12px] border border-[var(--soromi-border-panel)] bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-panel)]">
         <div className="mx-auto max-w-[720px] px-7 pt-8 pb-14">
           <Input
             autoFocus

@@ -6,13 +6,16 @@ use soromi_protocol::{
     AgentUsage, ChatEvent, ChatFile, PermissionMode, ProviderModels, SlashCommand, Status,
 };
 
+use super::sign_in::{self, SignInPrompt};
 use super::{Provider, UsageAuthState};
 
 mod agents;
 mod chat;
 mod commands;
 mod conversations;
+mod elicitation;
 mod hooks;
+mod models;
 mod status;
 mod tasks;
 mod transcript;
@@ -41,6 +44,26 @@ impl Provider for Claude {
 
     fn credential_key(&self) -> Option<&'static str> {
         Some("oauthAccount")
+    }
+
+    fn sign_in_args(&self, _here: bool) -> Option<Vec<&'static str>> {
+        Some(vec!["auth", "login"])
+    }
+
+    // Exits 1 with `"loggedIn": false` once the login has expired past refreshing.
+    fn sign_in_check_args(&self) -> Option<Vec<&'static str>> {
+        Some(vec!["auth", "status", "--json"])
+    }
+
+    // It opens the browser (when it may) on a page that hands back to it here, and prints a second
+    // link, to a page that ends with a code to paste back: the one that works from anywhere.
+    fn sign_in_prompt(&self, output: &str, here: bool) -> Option<SignInPrompt> {
+        Some(SignInPrompt {
+            url: sign_in::link_after(output, "visit:")?,
+            code: None,
+            paste: true,
+            opened: here,
+        })
     }
 
     fn add_dir_flag(&self) -> Option<&'static str> {
@@ -97,6 +120,13 @@ impl Provider for Claude {
         )
     }
 
+    fn headless_env(&self) -> &'static [(&'static str, &'static str)] {
+        // Claude Code leaves its claude.ai Artifact tools out of a headless session (`-p`) unless
+        // this says otherwise, though a terminal session has them: without it, a chat tab can't
+        // open a claude.ai artifact link the terminal reads.
+        &[("CLAUDE_CODE_ARTIFACT", "1")]
+    }
+
     fn resume_available(&self, config_dir: &Path, cwd: &str, resume_id: &str) -> bool {
         // Resumable iff the conversation file exists; absent means it was never persisted (or is
         // under a different cwd), so `--resume` would error.
@@ -106,6 +136,21 @@ impl Provider for Claude {
 
     fn transcript_path(&self, config_dir: &Path, cwd: &str, id: &str) -> Option<PathBuf> {
         Some(project_dir(config_dir, cwd).join(format!("{id}.jsonl")))
+    }
+
+    fn models_probe(&self) -> Option<super::ModelsProbe> {
+        Some(models::PROBE)
+    }
+
+    fn carry_conversation(
+        &self,
+        from: &Path,
+        to: &Path,
+        cwd: &str,
+        id: &str,
+        replace: bool,
+    ) -> io::Result<bool> {
+        conversations::carry_over(&project_dir(from, cwd), &project_dir(to, cwd), id, replace)
     }
 
     fn conversations(&self, config_dir: &Path, cwd: &str) -> Vec<super::Conversation> {
@@ -176,13 +221,17 @@ impl Provider for Claude {
         const MILLION: u32 = 1_000_000;
         const STANDARD: u32 = 200_000;
         Some(ProviderModels {
+            carries_conversation: true,
+            listed_by: None,
+            refreshed_at: None,
             models: vec![
                 // `None` = no explicit model; the daemon launches Opus 5.5 (see `model_commands`).
                 //
                 // `fable`, `sonnet` and `haiku` are the CLI's own aliases: each runs the newest
                 // model of its family that the installed CLI knows, so the version named in the
                 // description is only what that was when this list was last brought up to date
-                // (Claude Code 2.1.286: Fable 5.1, Sonnet 5.5, Haiku 4.5).
+                // (Claude Code 2.1.310: Fable 5.1, Sonnet 5.5, Haiku 5.5). Settings > Models asks
+                // the installed CLI for its own list (`models::PROBE`), which is laid over this.
                 super::model_option(
                     None,
                     "Default",
@@ -216,14 +265,14 @@ impl Provider for Claude {
                     Some("sonnet"),
                     "Sonnet",
                     "Sonnet 5.5 · efficient for routine tasks",
-                    false,
+                    true,
                     STANDARD,
                 ),
                 super::model_option(
                     Some("haiku"),
                     "Haiku",
-                    "Haiku 4.5 · fastest for quick answers",
-                    false,
+                    "Haiku 5.5 · fastest for quick answers",
+                    true,
                     STANDARD,
                 ),
             ],
@@ -297,6 +346,27 @@ fn project_dir(config_dir: &Path, cwd: &str) -> PathBuf {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn its_sign_in_gives_the_link_that_ends_with_a_code() {
+        let link = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=s";
+        let raw = format!(
+            "Opening browser to sign in\u{2026}\r\nIf the browser didn't open, visit: \u{1b}]8;;{link}\u{1b}\\{link}\u{1b}]8;;\u{1b}\\\r\nPaste code here if prompted > "
+        );
+        let output = sign_in::terminal_text(&raw);
+
+        let prompt = Claude.sign_in_prompt(&output, false).expect("a prompt");
+        assert_eq!(prompt.url, link);
+        assert!(prompt.paste);
+        assert!(!prompt.opened);
+        // At the computer, it opened the browser itself.
+        assert!(Claude.sign_in_prompt(&output, true).unwrap().opened);
+        // Nothing to say before the link is out.
+        assert_eq!(
+            Claude.sign_in_prompt("Opening browser to sign in", false),
+            None
+        );
+    }
 
     #[test]
     fn resume_available_only_when_the_conversation_file_exists() {

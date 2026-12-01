@@ -2,7 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 //Packages
-import { useClientStore, useTransport } from '@soromi/client'
+import {
+  accountFolder,
+  accountNameProblem,
+  isSigningIn,
+  loginKey,
+  useClientStore,
+  useTransport,
+} from '@soromi/client'
 import {
   Button,
   ConfirmDialog,
@@ -28,6 +35,7 @@ import TrashSvg from '@/assets/icons/trash.svg?react'
 
 //Components
 import { SETTINGS_ICON, SETTINGS_PRIMARY, SettingsGroup, SettingsPage } from '../layout'
+import { SignInDialog, type SignInTarget } from '../sign-in-dialog'
 
 //Types
 import type { AccountProfile } from '@soromi/protocol'
@@ -37,15 +45,19 @@ interface ProviderRow {
   configDir: string
 }
 
-const statusKey = (provider: string, configDir: string) => `${provider}::${configDir}`
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
 
 /** Account profiles: the connected per-provider logins, with an "add account" form. */
 export function AccountsSection() {
   const transport = useTransport()
-  const { accounts, providerStatus } = useClientStore(
-    useShallow((s) => ({ accounts: s.accounts, providerStatus: s.providerStatus })),
+  const { accounts, providerStatus, signIns } = useClientStore(
+    useShallow((s) => ({
+      accounts: s.accounts,
+      providerStatus: s.providerStatus,
+      signIns: s.signIns,
+    })),
   )
+  const [signingIn, setSigningIn] = useState<SignInTarget | null>(null)
   const [name, setName] = useState('')
   const [rows, setRows] = useState<ProviderRow[]>([{ provider: 'claude', configDir: '' }])
   const [formOpen, setFormOpen] = useState(false)
@@ -66,12 +78,25 @@ export function AccountsSection() {
             provider,
             label: capitalize(provider),
             dir,
-            connected: providerStatus[statusKey(provider, dir)],
+            connected: providerStatus[loginKey(provider, dir)],
+            signingIn: isSigningIn(signIns[loginKey(provider, dir)]),
           }
         }),
       })),
-    [accounts, providerStatus],
+    [accounts, providerStatus, signIns],
   )
+
+  // One already going (started from a phone, say) is picked up where it is, not started over.
+  const signIn = (target: SignInTarget) => {
+    if (!isSigningIn(signIns[loginKey(target.provider, target.configDir)])) {
+      transport.send({
+        type: 'start-sign-in',
+        provider: target.provider,
+        configDir: target.configDir,
+      })
+    }
+    setSigningIn(target)
+  }
 
   useEffect(() => {
     transport.send({ type: 'list-accounts' })
@@ -99,7 +124,7 @@ export function AccountsSection() {
   const removeRow = (index: number) => setRows((rs) => rs.filter((_, i) => i !== index))
   const fillIsolatedDir = (index: number) => {
     const account = name.trim() || 'account'
-    updateRow(index, { configDir: `~/.soromi/accounts/${account}/${rows[index].provider}` })
+    updateRow(index, { configDir: accountFolder(account, rows[index].provider) })
   }
 
   const resetForm = () => {
@@ -122,9 +147,11 @@ export function AccountsSection() {
     setFormOpen(true)
   }
 
+  const nameProblem = name.trim() ? accountNameProblem(name.trim()) : null
+
   const save = () => {
     const account = name.trim()
-    if (!account) return
+    if (!account || accountNameProblem(account)) return
     const providers: AccountProfile['providers'] = {}
     for (const row of rows) {
       const dir = row.configDir.trim()
@@ -152,7 +179,7 @@ export function AccountsSection() {
       >
         <SettingsGroup
           label={`${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`}
-          hint="Point an agent at a folder you already use (~/.claude), or a new one you sign in to from a workspace."
+          hint="Point an agent at a folder you already use (~/.claude), or a new one: then sign in to it from here."
         >
           {accountRows.length === 0 && (
             <div className="px-4 py-6 text-center text-[12.5px] text-[var(--soromi-text-faint)]">
@@ -188,8 +215,23 @@ export function AccountsSection() {
                       </span>
                       {!entry.connected && (
                         <span className="flex-none text-[11.5px] text-[var(--soromi-amber-text)]">
-                          · not signed in
+                          · {entry.signingIn ? 'signing in…' : 'not signed in'}
                         </span>
+                      )}
+                      {!entry.connected && entry.dir && (
+                        <button
+                          type="button"
+                          className="flex-none cursor-pointer appearance-none rounded-[6px] border-none bg-transparent px-1.5 py-0.5 font-medium text-[11.5px] text-[var(--soromi-accent)] transition-colors hover:bg-[var(--soromi-bg-hover)]"
+                          onClick={() =>
+                            signIn({
+                              account: account.name,
+                              provider: entry.provider,
+                              configDir: entry.dir,
+                            })
+                          }
+                        >
+                          {entry.signingIn ? 'Show' : 'Sign in'}
+                        </button>
                       )}
                     </div>
                   ))}
@@ -235,6 +277,9 @@ export function AccountsSection() {
                 value={name}
                 onChange={(event) => setName(event.target.value)}
               />
+              {nameProblem && (
+                <p className="m-0 text-[12px] text-[var(--soromi-danger-soft)]">{nameProblem}</p>
+              )}
             </div>
             {rows.map((row, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional and stable.
@@ -269,7 +314,7 @@ export function AccountsSection() {
                     />
                     <span className="-translate-y-1/2 absolute top-1/2 right-2">
                       <StatusDot
-                        status={providerStatus[statusKey(row.provider, row.configDir.trim())]}
+                        status={providerStatus[loginKey(row.provider, row.configDir.trim())]}
                       />
                     </span>
                   </div>
@@ -289,13 +334,15 @@ export function AccountsSection() {
                 <PlusSvg width={14} height={14} />
                 Add provider
               </Button>
-              <Button onClick={save} disabled={!name.trim()}>
+              <Button onClick={save} disabled={!name.trim() || nameProblem !== null}>
                 {editing ? 'Save changes' : 'Save account'}
               </Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
+
+      <SignInDialog target={signingIn} onClose={() => setSigningIn(null)} />
 
       <ConfirmDialog
         open={deleteTarget !== null}

@@ -5,6 +5,7 @@ import Camera from 'lucide-react-native/icons/camera'
 import ChartLine from 'lucide-react-native/icons/chart-line'
 import Check from 'lucide-react-native/icons/check'
 import ChevronDown from 'lucide-react-native/icons/chevron-down'
+import ChevronLeft from 'lucide-react-native/icons/chevron-left'
 import ChevronRight from 'lucide-react-native/icons/chevron-right'
 import ChevronUp from 'lucide-react-native/icons/chevron-up'
 import Clock from 'lucide-react-native/icons/clock'
@@ -16,7 +17,10 @@ import File from 'lucide-react-native/icons/file'
 import FileText from 'lucide-react-native/icons/file-text'
 import Folder from 'lucide-react-native/icons/folder'
 import GitBranch from 'lucide-react-native/icons/git-branch'
+import Globe from 'lucide-react-native/icons/globe'
 import Image from 'lucide-react-native/icons/image'
+import Info from 'lucide-react-native/icons/info'
+import Keyboard from 'lucide-react-native/icons/keyboard'
 import LayoutGrid from 'lucide-react-native/icons/layout-grid'
 import List from 'lucide-react-native/icons/list'
 import ListPlus from 'lucide-react-native/icons/list-plus'
@@ -55,6 +59,7 @@ export const ICONS: Record<IconName, typeof ArrowUp> = {
   chart: ChartLine,
   check: Check,
   'chevron-down': ChevronDown,
+  'chevron-left': ChevronLeft,
   'chevron-right': ChevronRight,
   'chevron-up': ChevronUp,
   clipboard: ClipboardList,
@@ -67,10 +72,13 @@ export const ICONS: Record<IconName, typeof ArrowUp> = {
   'file-text': FileText,
   folder: Folder,
   git: GitBranch,
+  globe: Globe,
   grid: LayoutGrid,
   image: Image,
+  info: Info,
   list: List,
   'list-plus': ListPlus,
+  keyboard: Keyboard,
   lock: Lock,
   more: Ellipsis,
   panel: PanelRight,

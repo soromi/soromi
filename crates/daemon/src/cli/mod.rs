@@ -60,6 +60,14 @@ pub enum Command {
     Remove {
         workspace: String,
     },
+    /// Say where the Browser tab stands, turning it on or off first when told to.
+    Browser {
+        enabled: Option<bool>,
+    },
+    /// List the models each agent offers, asking the installed agents again first when told to.
+    Models {
+        refresh: bool,
+    },
     Help,
     Version,
 }
@@ -83,6 +91,8 @@ Usage: soromi [command]
       --agent <agent>      The agent it runs (default: claude)
       --account <account>  The account it uses (default: personal, this user's own login)
   remove <workspace> Remove a workspace. Its files are left alone.
+  browser [on|off]   Whether the Browser tab is on, and the Chromium-based browser it uses.
+  models [refresh]   The models each agent offers. refresh asks the agents installed here first.
   help               Show this.
   version            Show the version.
 
@@ -123,6 +133,17 @@ where
         "remove" => Command::Remove {
             workspace: exactly_one(&first, rest, "a workspace")?,
         },
+        "browser" => parse_browser(rest)?,
+        "models" => match rest
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            [] => Command::Models { refresh: false },
+            ["refresh"] => Command::Models { refresh: true },
+            _ => return Err("models takes refresh, or nothing to list them".to_string()),
+        },
         "help" | "-h" | "--help" => Command::Help,
         "version" | "-V" | "--version" => Command::Version,
         // `soromi <dir>`, as the daemon has always been started. Only a folder that exists counts,
@@ -134,6 +155,21 @@ where
     };
 
     Ok(command)
+}
+
+fn parse_browser(rest: Vec<String>) -> Result<Command, String> {
+    let enabled = match rest
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => None,
+        ["on"] => Some(true),
+        ["off"] => Some(false),
+        _ => return Err("browser takes on or off, or nothing to say where it stands".to_string()),
+    };
+    Ok(Command::Browser { enabled })
 }
 
 fn parse_setup(rest: Vec<String>) -> Result<Command, String> {
@@ -250,6 +286,34 @@ mod tests {
             parsed(&["serve", &path]),
             Ok(Command::Serve { dir: Some(path) })
         );
+    }
+
+    #[test]
+    fn the_browser_tab_is_turned_on_off_or_asked_about() {
+        assert_eq!(parsed(&["browser"]), Ok(Command::Browser { enabled: None }));
+        assert_eq!(
+            parsed(&["browser", "on"]),
+            Ok(Command::Browser {
+                enabled: Some(true)
+            })
+        );
+        assert_eq!(
+            parsed(&["browser", "off"]),
+            Ok(Command::Browser {
+                enabled: Some(false)
+            })
+        );
+        assert!(parsed(&["browser", "maybe"]).is_err());
+    }
+
+    #[test]
+    fn the_models_are_listed_or_asked_for_again() {
+        assert_eq!(parsed(&["models"]), Ok(Command::Models { refresh: false }));
+        assert_eq!(
+            parsed(&["models", "refresh"]),
+            Ok(Command::Models { refresh: true })
+        );
+        assert!(parsed(&["models", "now"]).is_err());
     }
 
     #[test]

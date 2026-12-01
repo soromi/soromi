@@ -67,6 +67,14 @@ export type WorkspaceRenames = {
   to: Record<string, string>
 }
 
+export type WorkspaceBrowser = {
+  /**
+   * The Browser tab on screen, by workspace. The tabs themselves are the daemon's list
+   * (`workspace.browser_tabs`), the same on every device; which one this phone shows is its own.
+   */
+  active: Record<string, string>
+}
+
 export type WorkspaceShells = {
   /**
    * The terminal on screen, by workspace. The terminals themselves are the daemon's list
@@ -102,6 +110,7 @@ export type WorkspaceActions = {
   ) => void
   /** The terminals kept from the last time the app ran. */
   selectShell: (workspace: string, id: string) => void
+  selectBrowserTab: (workspace: string, id: string) => void
   /** The daemon listed one of the computer's folders. */
   setFolderListing: (listing: FolderListing) => void
   /** A workspace was renamed from here. */
@@ -123,6 +132,7 @@ export type WorkspaceType = {
   groups: WorkspaceGroups
   renames: WorkspaceRenames
   shells: WorkspaceShells
+  browser: WorkspaceBrowser
   browse: WorkspaceBrowse
   /** Grouped so the object stays reference-stable: `useWorkspaceActions` needs no shallow compare. */
   actions: WorkspaceActions

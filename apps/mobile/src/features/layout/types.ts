@@ -83,6 +83,7 @@ export type NavigationConfig = {
   screens: {
     sessions: ScreenOptions
     settings: ScreenOptions
+    about: ScreenOptions
     pair: ScreenOptions
     /** Titled by the screen itself, once it knows what it shows. */
     session: ScreenOptions

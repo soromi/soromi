@@ -1,3 +1,4 @@
+import { ImageLoaderProvider, setComposerDraft } from '@soromi/ui'
 import { useEffect, useMemo } from 'react'
 
 //Packages
@@ -14,10 +15,17 @@ import { setModelCatalog } from '@soromi/ui/chat'
 import { useAppStore } from '@/stores/app-store'
 
 //Utils
-import { focusWindow, onNotificationClick, setAppearance, showNotification } from '@/lib/host'
+import {
+  focusWindow,
+  onNotificationClick,
+  setAppearance,
+  showNotification,
+  watchPresence,
+} from '@/lib/host'
 
 //Constants
 import { DAEMON_URL, isElectron } from '@/config'
+import { imageArrived, imageLoaderFor } from '@/lib/image-loader'
 
 //App
 import { watchAttention } from './attention'
@@ -53,14 +61,15 @@ export function App() {
     [],
   )
 
-  // Tell the daemon whether someone is at the app, so it holds sounds and banners while they are
-  // and pushes them to their phone while they are not: the window behind another, or in front but
-  // left untouched for a few minutes (see `attention`). A reconnect starts the daemon over, so it is
-  // told again.
+  // Tell the daemon where the person is: at the app, it holds sounds and banners; at the computer
+  // in another app (or with the window left untouched for a few minutes), it shows them here and
+  // leaves the phone alone; away from the computer (idle, locked, asleep), it pushes them to the
+  // phone too (see `attention`). A reconnect starts the daemon over, so it is told again.
   useEffect(() => {
     if (!isElectron) return
-    const attention = watchAttention((attended) =>
-      transport.send({ type: 'set-focused', focused: attended }),
+    const attention = watchAttention(
+      (where) => transport.send({ type: 'set-focused', focused: where.attended, here: where.here }),
+      watchPresence,
     )
     const offOpen = transport.onOpen(attention.resend)
     return () => {
@@ -82,9 +91,13 @@ export function App() {
         case 'workspace-list':
           ui.reconcile(message.workspaces)
           break
-        case 'session-opened':
+        case 'session-opened': {
+          // Opened with something to say (a review to do): it waits in the composer, unsent.
+          const draft = ui.takePendingDraft(message.workspace)
+          if (draft) setComposerDraft(message.session.id, draft)
           ui.selectSession(message.workspace, message.session.id)
           break
+        }
         case 'workspace-opened':
           ui.select(message.workspace)
           ui.setNotice(message.warning ?? null)
@@ -113,6 +126,28 @@ export function App() {
             message.patch,
             message.truncated,
           )
+          break
+        case 'pull-requests':
+          ui.setPullRequests(
+            message.workspace,
+            message.folder,
+            message.pulls,
+            message.repo,
+            message.viewer,
+            message.error,
+          )
+          break
+        case 'pull-request':
+          ui.setPullRequest(
+            message.workspace,
+            message.folder,
+            message.number,
+            message.detail,
+            message.error,
+          )
+          break
+        case 'image':
+          imageArrived(message.url, message.mediaType, message.data)
           break
         case 'path-trashed':
           ui.pathTrashed(message.workspace, message.path)
@@ -157,6 +192,8 @@ export function App() {
       transport.send({ type: 'list-workspaces' })
       // The per-provider model catalogs (the composer's model picker) — provider-owned, fetched here.
       transport.send({ type: 'list-models' })
+      // Whether the Browser tab is on, which decides whether it is offered.
+      transport.send({ type: 'get-browser' })
       // The Electron shell (ad-hoc signed, like Tauri) renders banners natively with the Soromi
       // icon and click-to-open, so opt into wire notifications and let the daemon route them here
       // instead of firing its own osascript banner. Whether someone is at the app is reported by
@@ -173,9 +210,14 @@ export function App() {
     }
   }, [transport])
 
+  // The markdown's pictures on GitHub come through the daemon (see `imageLoaderFor`).
+  const imageLoader = useMemo(() => imageLoaderFor(transport), [transport])
+
   return (
     <TransportProvider value={transport}>
-      <AppLayout />
+      <ImageLoaderProvider loader={imageLoader}>
+        <AppLayout />
+      </ImageLoaderProvider>
     </TransportProvider>
   )
 }

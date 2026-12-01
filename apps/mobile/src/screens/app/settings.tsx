@@ -3,10 +3,11 @@ import { useCallback } from 'react'
 import { ScrollView } from 'react-native'
 
 //Components
-import { KeyboardView, Text } from '@/components'
+import { ActionRow, Card, KeyboardView, Text } from '@/components'
 
 //Config
 import { layout } from '@/config/layout'
+import { routes } from '@/config/router'
 import { defineStyles, useThemedStyles } from '@/config/theme'
 
 //Features
@@ -27,6 +28,8 @@ import { SETTINGS } from '@/features/settings/constants/settings'
 export const SettingsScreen = () => {
   const styles = useThemedStyles(makeStyles)
   const router = useRouter()
+
+  const handleAbout = useCallback(() => router.push(routes.app.about), [router])
 
   // Back to the home, which is where an unpaired phone is sent on to the pairing screen.
   const handleUnpaired = useCallback(() => {
@@ -53,6 +56,15 @@ export const SettingsScreen = () => {
         <SettingsSection title={SETTINGS.relay.title}>
           <RelayAddress />
         </SettingsSection>
+        <Card>
+          <ActionRow
+            icon="info"
+            tone="body"
+            label={SETTINGS.about.open}
+            chevron
+            onPress={handleAbout}
+          />
+        </Card>
       </ScrollView>
     </KeyboardView>
   )

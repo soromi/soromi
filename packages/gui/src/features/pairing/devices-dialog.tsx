@@ -1,14 +1,13 @@
 import { Check, Copy, Smartphone, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 //Packages
-import { Dialog, DialogContent, DialogDescription, DialogTitle, cn } from '@soromi/ui'
+import { cn, Dialog, DialogContent, DialogDescription, DialogTitle, DotField } from '@soromi/ui'
 
 //Utils
 import { isMac } from '@/lib/platform'
 
 //Components
-import { Backdrop } from '@/shared/backdrop'
 import { SoromiMark } from '@/shared/soromi-mark'
 import { QrCode } from './qr-code'
 
@@ -76,7 +75,10 @@ export function DevicesDialog({
         hideClose
         className="max-h-[calc(100vh-48px)] max-w-[468px] gap-0 overflow-y-auto rounded-[18px] border-[var(--soromi-border)] bg-[var(--soromi-bg-sidebar)] p-0 [box-shadow:var(--soromi-shadow-float)]"
       >
-        <Hero connected={paired?.connected ?? false} />
+        <Hero
+          connected={paired?.connected ?? false}
+          showingCode={tab === 'pair' && paired != null && !paired.connected}
+        />
         <button
           type="button"
           aria-label="Close"
@@ -157,13 +159,40 @@ function TabButton({
 }
 
 /**
- * The top of the dialog: a phone, drawn over a field of dots that fades out, with the Soromi
- * mark on its screen. It shows a tick once the phone being paired has connected.
+ * The top of the dialog: a phone over a field of green dots rising from below, with the Soromi
+ * mark on its screen. The field is dim at rest, breathes while the code is up for a phone to scan,
+ * and flares the moment one connects; the phone then shows a tick.
  */
-function Hero({ connected }: { connected: boolean }) {
+function Hero({ connected, showingCode }: { connected: boolean; showingCode: boolean }) {
+  const connectedAt = useRef<number | null>(null)
+  useEffect(() => {
+    connectedAt.current = connected ? performance.now() : null
+  }, [connected])
+  const gain = (t: number) => {
+    if (connected) {
+      const since =
+        connectedAt.current == null ? 99 : (performance.now() - connectedAt.current) / 1000
+      return since < 1.6 ? 1.9 - since * 0.5 : 1.1
+    }
+    if (showingCode) return 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2.4))
+    return 0.6
+  }
+
   return (
-    <Backdrop fade="var(--soromi-bg-sidebar)" className="h-[156px]">
-      <div className="absolute top-7 left-1/2 h-[170px] w-[128px] -translate-x-1/2 rounded-[26px] border border-[var(--soromi-border-strong)] bg-[var(--soromi-bg-sidebar)] p-[5px] [box-shadow:var(--soromi-shadow-popover)]">
+    <div className="relative h-[208px] overflow-hidden">
+      <div aria-hidden="true" className="absolute inset-0">
+        <DotField
+          color="var(--soromi-accent)"
+          anchor="bottom"
+          reach={0.95}
+          rx={0.6}
+          ry={0.9}
+          drift={0.12}
+          speed={0.4}
+          gain={gain}
+        />
+      </div>
+      <div className="-translate-x-1/2 absolute top-9 left-1/2 h-[190px] w-[128px] rounded-[26px] border border-[var(--soromi-border-strong)] bg-[var(--soromi-bg-sidebar)] p-[5px] [box-shadow:var(--soromi-shadow-popover)]">
         <div className="relative flex h-full flex-col items-center rounded-[21px] border border-[var(--soromi-border-subtle)] bg-[var(--soromi-bg-tab)] pt-3">
           <div className="h-[9px] w-[34px] rounded-full bg-[var(--soromi-bg-active)]" />
           <div className="mt-5 flex h-11 w-11 items-center justify-center rounded-[13px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-sidebar)]">
@@ -177,8 +206,13 @@ function Hero({ connected }: { connected: boolean }) {
           <div className="mt-1.5 h-[5px] w-[44px] rounded-full bg-[var(--soromi-bg-hover)]" />
         </div>
       </div>
-      {/* The phone runs on below the edge: the backdrop fades it into the dialog. */}
-    </Backdrop>
+      {/* The phone runs on below the edge: the dialog's surface fades it out. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-14"
+        style={{ background: 'linear-gradient(to bottom, transparent, var(--soromi-bg-sidebar))' }}
+      />
+    </div>
   )
 }
 

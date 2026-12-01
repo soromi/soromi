@@ -10,14 +10,11 @@ import { layout } from '@/config/layout'
 import { defineStyles, useThemedStyles } from '@/config/theme'
 
 //Features
-import { Agents } from '@/features/chat/components/agents'
-import { Approval } from '@/features/chat/components/approval'
 import { Composer } from '@/features/chat/components/composer'
-import { ContextBanner } from '@/features/chat/components/context'
 import { LoadEarlier } from '@/features/chat/components/earlier'
 import { ChatEmpty } from '@/features/chat/components/empty'
-import { Queue } from '@/features/chat/components/queue'
 import { ChatRow } from '@/features/chat/components/row'
+import { ChatTray } from '@/features/chat/components/tray'
 import { WorkingIndicator } from '@/features/chat/components/working'
 import { ControlBar } from '@/features/layout/components/control-bar'
 import { LinkBanner } from '@/features/layout/components/link-banner'
@@ -99,7 +96,7 @@ export const SessionScreen = () => {
   // A tool call waiting for an answer says more than "working" does.
   const waiting = (approvals?.length ?? 0) > 0
   const loaded = events?.length ?? 0
-  const title = session?.title ?? session?.account ?? ''
+  const title = session?.title ?? session?.topic ?? session?.account ?? ''
 
   const rows = useMemo(() => toRows(events, streaming), [events, streaming])
 
@@ -150,6 +147,32 @@ export const SessionScreen = () => {
     [hasEarlier, id, loaded],
   )
 
+  // Over the box, as a tab coming out of it: what waits on the conversation besides the next
+  // message (the context filling, agents at work, tool calls to answer, queued messages).
+  const subagents = session?.subagents
+  const queued = session?.queued
+  const paused = session?.queuePaused ?? false
+  const model = session?.model ?? null
+  const tray = useMemo(
+    () =>
+      agent ? (
+        <ChatTray
+          session={id}
+          agent={agent}
+          model={model}
+          tokens={tokens}
+          agents={subagents}
+          approvals={approvals}
+          queued={queued}
+          paused={paused}
+          inControl={inControl}
+          online={online}
+          working={working}
+        />
+      ) : null,
+    [id, agent, model, tokens, subagents, approvals, queued, paused, inControl, online, working],
+  )
+
   // Under the box, as the desktop's status bar: how much of their plans the agents have used.
   const usage = useMemo(() => (workspace ? <UsageLine workspace={workspace} /> : null), [workspace])
 
@@ -192,31 +215,13 @@ export const SessionScreen = () => {
                 ListFooterComponent={earlier}
               />
             )}
-            <Agents session={id} agents={session?.subagents} enabled={inControl} />
-            {session && chat && (
-              <ContextBanner
-                session={id}
-                agent={session.agent}
-                model={session.model ?? null}
-                tokens={tokens}
-                enabled={inControl && online && !working}
-              />
-            )}
-            {approvals?.map((approval) => (
-              <Approval key={approval.id} session={id} approval={approval} enabled={inControl} />
-            ))}
-            <Queue
-              session={id}
-              queued={session?.queued}
-              paused={session?.queuePaused ?? false}
-              enabled={inControl && online}
-            />
             <Composer
               session={id}
               chat={chat}
               working={working}
               inControl={inControl}
               online={online}
+              header={tray}
               footer={usage}
             />
           </View>

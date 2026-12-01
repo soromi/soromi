@@ -90,8 +90,33 @@ pub fn parse_chat_frame(claude: &super::Claude, line: &str) -> ChatFrame {
                 .pointer("/request/input")
                 .cloned()
                 .unwrap_or(Value::Null);
-            ChatFrame::Approval(build_approval(claude, request_id, tool_name, &input), input)
+            ChatFrame::Approval(
+                Box::new(build_approval(claude, request_id, tool_name, &input)),
+                input,
+            )
         }
+        // An MCP server asks for input (an elicitation), which the CLI hands to us to answer.
+        Some("control_request")
+            if value.pointer("/request/subtype").and_then(Value::as_str) == Some("elicitation") =>
+        {
+            let request_id = value
+                .get("request_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match value.get("request") {
+                Some(request) => ChatFrame::Approval(
+                    Box::new(super::elicitation::approval(request_id, request)),
+                    Value::Null,
+                ),
+                None => ChatFrame::Ignore,
+            }
+        }
+        // It took back a request it was waiting on us for.
+        Some("control_cancel_request") => value
+            .get("request_id")
+            .and_then(Value::as_str)
+            .map(|id| ChatFrame::Withdrawn(id.to_string()))
+            .unwrap_or(ChatFrame::Ignore),
         _ => ChatFrame::Ignore,
     }
 }
@@ -131,6 +156,7 @@ fn build_approval(
         path,
         body,
         kind,
+        form: None,
     }
 }
 

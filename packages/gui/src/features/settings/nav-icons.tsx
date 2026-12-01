@@ -35,6 +35,20 @@ export const NavNotificationsIcon = () => (
   </svg>
 )
 
+export const NavModelsIcon = () => (
+  <svg {...iconProps}>
+    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+    <path d="M4 7.5l8 4.5 8-4.5M12 12v9" />
+  </svg>
+)
+
+export const NavBrowserIcon = () => (
+  <svg {...iconProps}>
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M3 9h18M6.5 6.5h.01M9 6.5h.01" />
+  </svg>
+)
+
 export const NavRemoteIcon = () => (
   <svg {...iconProps}>
     <circle cx="12" cy="12" r="9" />
@@ -46,5 +60,16 @@ export const NavAboutIcon = () => (
   <svg {...iconProps}>
     <circle cx="12" cy="12" r="9" />
     <path d="M12 11v5M12 8h.01" />
+  </svg>
+)
+
+export const NavReviewIcon = () => (
+  <svg {...iconProps}>
+    <circle cx="6" cy="6" r="2.5" />
+    <circle cx="18" cy="18" r="2.5" />
+    <path d="M13 6h3a2 2 0 0 1 2 2v7.5" />
+    <path d="M15.5 3.5L13 6l2.5 2.5" />
+    <path d="M11 18H8a2 2 0 0 1-2-2V8.5" />
+    <path d="M8.5 20.5L11 18l-2.5-2.5" />
   </svg>
 )

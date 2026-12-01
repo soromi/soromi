@@ -109,4 +109,27 @@ export type SettingsConfig = {
     cancel: string
     confirm: string
   }
+  /** Which Soromi this is, from the end of the settings. */
+  about: {
+    /** The row in the settings that opens it. */
+    open: string
+    name: string
+    version: (version: string) => string
+    /** The computer's own Soromi, beside its name. */
+    computer: (name: string) => string
+    docs: string
+    docsHint: string
+    docsOpen: string
+    docsUrl: string
+    /** How tall the top is, in points. */
+    heroHeight: number
+  }
+}
+
+export type AboutRowProps = {
+  title: string
+  /** Under it, smaller. */
+  detail?: string
+  /** At the right: a value, or the button that goes with it. */
+  trailing?: ReactNode
 }

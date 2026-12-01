@@ -184,7 +184,10 @@ impl ExecChatSession {
                 *self.resume_id.lock().unwrap() = Some(id);
             }
             // A per-turn provider surfaces no interactive approvals or command lists yet.
-            ChatFrame::Approval(..) | ChatFrame::Commands(_) | ChatFrame::Ignore => {}
+            ChatFrame::Approval(..)
+            | ChatFrame::Withdrawn(_)
+            | ChatFrame::Commands(_)
+            | ChatFrame::Ignore => {}
         }
     }
 

@@ -5,7 +5,7 @@ import { LinkService } from '@/services/link'
 
 //State
 import { useDaemonWorkspaceShells } from '@/states/daemon/daemon.state.hook'
-import { getShellAfter, newShellId } from '@/states/workspace/workspace.state.helpers'
+import { getTabAfter, newShellId } from '@/states/workspace/workspace.state.helpers'
 import {
   useWorkspaceActions,
   useWorkspaceActiveShell,
@@ -55,7 +55,7 @@ export const useShells = (workspace: string) => {
   const shown = active?.id
   const handleClose = useCallback(
     (id: string) => {
-      const next = id === shown ? getShellAfter(shells, id) : undefined
+      const next = id === shown ? getTabAfter(shells, id) : undefined
       if (next) actions.selectShell(workspace, next)
       LinkService.send({ type: 'close-session', session: id })
     },

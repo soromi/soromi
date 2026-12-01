@@ -13,12 +13,15 @@ use tokio::sync::{broadcast, watch};
 
 use crate::accounts::loader::{accounts_dir, load_account_profile};
 use crate::accounts::resolver::{expand_home, resolve_launch_env};
+use crate::accounts::sign_in::SignIns;
+use crate::browser::service::BrowserService;
 use crate::files::directory::list_directory;
 use crate::files::paths::resolve_within;
 use crate::files::reader::{FileRead, read_file_within, write_file_within};
 use crate::files::watcher::DirectoryWatcher;
 use crate::home::soromi_home;
 use crate::keep_awake::controller::KeepAwakeController;
+use crate::models::ModelsService;
 use crate::notifications::controller::{Audience, NotificationController};
 use crate::sessions::chat::ChatSession;
 use crate::sessions::exec_chat::ExecChatSession;
@@ -29,7 +32,7 @@ use crate::sessions::stream_json::StreamJsonSession;
 use crate::sound::player::{Cue, SoundPlayer, cue_for};
 use crate::updates::UpdateInfo;
 use crate::workspaces::agent_command::parse_agent_command;
-use crate::workspaces::config::{PersistedSpace, SessionSpec, Workspace};
+use crate::workspaces::config::{PersistedSpace, SessionSpec, Workspace, normalize_color};
 use crate::workspaces::space_store::{load_spaces, save_spaces};
 use crate::workspaces::workspace_loader::load_workspace;
 
@@ -42,6 +45,8 @@ struct WorkspaceMeta {
     sessions: Vec<SessionSpec>,
     /// Instructions appended to the agent's system prompt for sessions started here.
     instructions: Option<String>,
+    /// Its color, `#rrggbb`, when one was chosen.
+    color: Option<String>,
 }
 
 pub struct CreateSpaceInput {
@@ -132,6 +137,12 @@ pub struct WorkspaceService {
     /// The relay paired devices reach this computer through, for their links to tell them (and
     /// to tell them again when it changes). Empty until the pairing service says.
     relay_tx: watch::Sender<String>,
+    /// The accounts' agents being signed in from a viewport (see [`crate::accounts::sign_in`]).
+    sign_ins: Arc<SignIns>,
+    /// The models each agent offers, for the composer's picker.
+    models: Arc<ModelsService>,
+    /// The Browser tabs, and the browser behind them (see [`crate::browser`]).
+    browser: Arc<BrowserService>,
     /// The plain shells open in each workspace, oldest first, as `(workspace, shell)`. Every
     /// viewport shows the same list; a shell leaves it when closed, when it exits, or with its
     /// workspace. Not persisted: the shells end with the daemon.
@@ -140,8 +151,13 @@ pub struct WorkspaceService {
     /// id). It's the subtitle a restored-but-not-yet-attached tab shows, so an old conversation reads
     /// as its last activity instead of "New session". A live tab's own activity takes precedence.
     restored_activity: Mutex<HashMap<String, String>>,
+    /// What each session's conversation is about (its `topic`), by session id: the name its
+    /// conversation was given or its first prompt, read on startup, or the first prompt sent to a
+    /// fresh chat. A tab with no title of its own goes by it rather than by its account.
+    topics: Mutex<HashMap<String, String>>,
     /// When each session's status last changed, in Unix seconds, by session id. Shared (`Arc`)
-    /// with the status watchers, which mark it from their own tasks.
+    /// with the status watchers, which mark it from their own tasks. A tab restored on startup
+    /// starts from when its transcript was last written (`seed_restored_activity`).
     touched: Arc<Mutex<HashMap<String, u32>>>,
     /// The messages each chat session holds back while its agent works, sent one turn at a time as
     /// each turn ends. Shared with the chat watchers, which send them.
@@ -174,6 +190,7 @@ impl WorkspaceService {
         sound: Arc<dyn SoundPlayer>,
         launch_path: Option<String>,
     ) -> Arc<Self> {
+        let models = ModelsService::new(launch_path.clone());
         let (change_tx, _) = broadcast::channel(64);
         let (dir_change_tx, _) = broadcast::channel(64);
         let (reset_tx, _) = broadcast::channel(64);
@@ -199,11 +216,22 @@ impl WorkspaceService {
             control_owed: Mutex::new(None),
             control_tx: broadcast::channel(64).0,
             relay_tx: watch::channel(String::new()).0,
+            sign_ins: Arc::new(SignIns::default()),
+            models,
+            browser: BrowserService::standard(),
             shells: Mutex::new(Vec::new()),
             restored_activity: Mutex::new(HashMap::new()),
+            topics: Mutex::new(HashMap::new()),
             touched: Arc::new(Mutex::new(HashMap::new())),
             queues: Arc::new(Mutex::new(TurnQueues::default())),
         });
+        // A Browser tab that moves changes the list every viewport shows.
+        let tabs_of = Arc::downgrade(&service);
+        service.browser.set_on_change(Arc::new(move || {
+            if let Some(service) = tabs_of.upgrade() {
+                service.emit_change();
+            }
+        }));
         // A banner about a session waiting on a tool request says what it asks, and can answer it.
         let sessions = Arc::downgrade(&service);
         service
@@ -297,8 +325,11 @@ impl WorkspaceService {
         Some((log, provider))
     }
 
-    /// Populates `restored_activity` by reading the tail of each session's transcript. Best-effort:
-    /// a missing/unreadable transcript is simply skipped (that tab keeps the "New session" subtitle).
+    /// Populates `restored_activity` by reading the tail of each session's transcript, `topics` from
+    /// the conversation's name or first prompt, and `touched` from when that transcript was last
+    /// written, so a restored tab says how long ago it was last at work (a status change since
+    /// startup wins). Best-effort: a missing/unreadable transcript is simply skipped (that tab
+    /// keeps the "New session" subtitle, its account's name, and no age).
     fn seed_restored_activity(&self) {
         // Snapshot what we need under the lock, then do the file reads without holding it.
         #[allow(clippy::type_complexity)]
@@ -336,6 +367,20 @@ impl WorkspaceService {
             else {
                 continue;
             };
+            if let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) {
+                self.touched
+                    .lock()
+                    .unwrap()
+                    .entry(id.clone())
+                    .or_insert_with(|| unix_seconds(modified));
+            }
+            if let Some(found) = provider.conversation(&config_dir, &cwd, &convo_id) {
+                self.topics
+                    .lock()
+                    .unwrap()
+                    .entry(id.clone())
+                    .or_insert_with(|| topic_of(&found.title));
+            }
             if let Some(activity) = last_transcript_activity(&path, provider) {
                 self.restored_activity.lock().unwrap().insert(id, activity);
             }
@@ -368,6 +413,21 @@ impl WorkspaceService {
     /// The relay paired devices reach this computer through, as it changes.
     pub fn subscribe_relay(&self) -> watch::Receiver<String> {
         self.relay_tx.subscribe()
+    }
+
+    /// The Browser tabs, which every viewport shows.
+    pub fn browser(&self) -> Arc<BrowserService> {
+        self.browser.clone()
+    }
+
+    /// The models each agent offers, which every viewport follows.
+    pub fn models(&self) -> Arc<ModelsService> {
+        self.models.clone()
+    }
+
+    /// The accounts' agents being signed in, which every viewport follows.
+    pub fn sign_ins(&self) -> Arc<SignIns> {
+        self.sign_ins.clone()
     }
 
     /// Subscribes to terminal-control changes, so each viewport re-derives whether it is in control.
@@ -550,11 +610,14 @@ impl WorkspaceService {
             .map(|viewer| viewer.name.clone())
     }
 
-    /// Sets whether the app window is focused. While focused, agent-event sounds and banners are
-    /// suppressed on this computer; they fire only when the user is away from the app. A paired
-    /// device is told either way.
-    pub fn set_focused(&self, focused: bool) {
+    /// Sets whether the app window is focused, and whether someone is using this computer at all
+    /// (`here`, in any app). While focused, agent-event sounds and banners are suppressed on this
+    /// computer; while only here, they fire on it and a phone that is put away is left alone; with
+    /// nobody here, the phone is pushed them too. A paired device whose app is open is told either
+    /// way.
+    pub fn set_focused(&self, focused: bool, here: bool) {
         self.presence.focused.store(focused, Ordering::Relaxed);
+        self.presence.here.store(here, Ordering::Relaxed);
     }
 
     /// Who drives changed: viewports re-derive whether they are in control, and banners follow the
@@ -659,6 +722,7 @@ impl WorkspaceService {
                 effort: None,
             }],
             instructions: None,
+            color: None,
             agent: None,
             account: None,
         };
@@ -703,6 +767,7 @@ impl WorkspaceService {
             accounts,
             sessions,
             instructions: loaded.workspace.instructions,
+            color: loaded.workspace.color,
             agent: None,
             account: None,
         };
@@ -794,6 +859,7 @@ impl WorkspaceService {
             agent,
             status: Status::Idle,
             title: None,
+            topic: None,
             subagents: Vec::new(),
             activity: None,
             mode,
@@ -1020,11 +1086,28 @@ impl WorkspaceService {
         self.emit_change();
     }
 
-    /// Switches a tab to a different agent (e.g. Claude -> Codex). Rebinds the tab's `agent`, records
-    /// the account binding for that agent if the workspace lacks one, and restarts the backend under
-    /// the new agent. Providers don't share a transcript, so the conversation starts fresh: the
-    /// pinned resume id and the provider-specific model/effort are cleared.
+    /// Switches a tab to a different agent (e.g. Claude -> Codex) or account. Rebinds the tab's
+    /// `agent`, records the account binding for that agent if the workspace lacks one, and restarts
+    /// the backend under the new agent. Providers don't share a transcript, so under another agent
+    /// the conversation starts fresh: the pinned resume id and the provider-specific model/effort
+    /// are cleared. Under another account of the same agent the conversation is taken along where
+    /// the provider can (`Provider::carry_conversation`), so a tab that ran out of one account's
+    /// limit carries on under the next; where it can't, it starts fresh there.
     pub fn set_session_agent(&self, session_id: &str, agent: String, account: Option<String>) {
+        self.switch_session(session_id, agent, account, false)
+    }
+
+    /// `set_session_agent`, with `replace` for a conversation handed over on purpose: the copy at
+    /// the other account is replaced even if it went on by itself there.
+    fn switch_session(
+        &self,
+        session_id: &str,
+        agent: String,
+        account: Option<String>,
+        replace: bool,
+    ) {
+        // The accounts a conversation moves between, when it stays with its agent.
+        let mut carry = None;
         let ctx = {
             let mut metadata = self.metadata.lock().unwrap();
             let mut found = None;
@@ -1033,15 +1116,15 @@ impl WorkspaceService {
                     continue;
                 };
                 if spec.agent == agent {
-                    // The same agent under another of the workspace's accounts for it. Each
-                    // account keeps its own conversations, so this one cannot be resumed there:
-                    // the session starts afresh, keeping its model.
+                    // The same agent under another of the workspace's accounts for it, keeping
+                    // its model. Each account keeps its own conversations: this one is copied
+                    // over below, once the agent has stopped writing to it.
                     let current = session_account(&meta.accounts, spec);
                     let Some(next) = account.clone().filter(|id| *id != current) else {
                         return; // already this agent, under this account
                     };
-                    spec.account = pin_for(&meta.accounts, &agent, Some(next));
-                    spec.resume_id = None;
+                    spec.account = pin_for(&meta.accounts, &agent, Some(next.clone()));
+                    carry = Some((current, next));
                 } else {
                     spec.agent = agent.clone();
                     // A different provider can't resume this conversation, and its model/effort
@@ -1076,10 +1159,25 @@ impl WorkspaceService {
             }
             found
         };
-        let Some((workspace, spec, root, folders, accounts, instructions)) = ctx else {
+        let Some((workspace, mut spec, root, folders, accounts, instructions)) = ctx else {
             return;
         };
         self.manager.dispose(session_id);
+        if let Some((from, to)) = carry
+            && !carry_conversation(&spec, &root, &folders, &from, &to, replace)
+        {
+            // Nothing to take along, or the agent can't: a new conversation, as under another
+            // agent, rather than one with the old id that isn't there.
+            spec.resume_id = None;
+            let mut metadata = self.metadata.lock().unwrap();
+            if let Some(stored) = metadata
+                .iter_mut()
+                .flat_map(|(_, meta)| meta.sessions.iter_mut())
+                .find(|s| s.id == session_id)
+            {
+                stored.resume_id = None;
+            }
+        }
         self.start_session(
             &workspace,
             &root,
@@ -1092,6 +1190,135 @@ impl WorkspaceService {
         let _ = self.reset_tx.send(session_id.to_string());
         self.persist();
         self.emit_change();
+    }
+
+    /// Hands a chat's conversation over to `account`, another of its workspace's accounts for the
+    /// same agent: the conversation is copied there, replacing any copy it has, and goes on there.
+    /// Without `keep` the chat itself moves (as `set_session_agent`, forced); with it the chat
+    /// stays and the copy opens as a chat of its own, the same one when handed over again. Says why
+    /// when it can't: nothing said yet, not a chat, not one of the workspace's accounts.
+    pub fn hand_over_session(
+        &self,
+        session_id: &str,
+        account: String,
+        keep: bool,
+    ) -> anyhow::Result<Option<(String, SessionSummary)>> {
+        let (workspace, spec, root, folders, accounts, instructions, current) = {
+            let metadata = self.metadata.lock().unwrap();
+            metadata
+                .iter()
+                .find_map(|(name, meta)| {
+                    let spec = meta.sessions.iter().find(|s| s.id == session_id)?;
+                    Some((
+                        name.clone(),
+                        spec.clone(),
+                        meta.root.clone(),
+                        meta.folders.clone(),
+                        meta.accounts.clone(),
+                        meta.instructions.clone(),
+                        session_account(&meta.accounts, spec),
+                    ))
+                })
+                .ok_or_else(|| anyhow::anyhow!("That session is gone."))?
+        };
+        if spec.mode != SessionMode::Chat {
+            anyhow::bail!("Only a chat can be handed over.");
+        }
+        if account == current {
+            anyhow::bail!("This conversation is already under \"{account}\".");
+        }
+        if !accounts
+            .iter()
+            .any(|a| a.agent == spec.agent && a.id == account)
+        {
+            anyhow::bail!(
+                "\"{account}\" is not one of this workspace's accounts for {}.",
+                spec.agent
+            );
+        }
+        let Some(id) = spec.resume_id.clone() else {
+            anyhow::bail!("Nothing to hand over yet: this conversation has not started.");
+        };
+        if !keep {
+            self.switch_session(session_id, spec.agent.clone(), Some(account), true);
+            return Ok(None);
+        }
+
+        // The copy first, so nothing is made for a conversation that cannot be copied.
+        if !carry_conversation(&spec, &root, &folders, &current, &account, true) {
+            anyhow::bail!(
+                "Couldn't copy the conversation into \"{account}\": the agent has not saved it yet."
+            );
+        }
+        // Its own chat under the other account: the one made the last time, or a new one.
+        let copy = {
+            let mut metadata = self.metadata.lock().unwrap();
+            let (_, meta) = metadata
+                .iter_mut()
+                .find(|(n, _)| *n == workspace)
+                .ok_or_else(|| anyhow::anyhow!("That workspace is gone."))?;
+            let existing = meta
+                .sessions
+                .iter()
+                .find(|s| {
+                    s.id != session_id
+                        && s.agent == spec.agent
+                        && s.resume_id.as_deref() == Some(id.as_str())
+                        && session_account(&meta.accounts, s) == account
+                })
+                .cloned();
+            match existing {
+                Some(found) => found,
+                None => {
+                    let fresh = SessionSpec {
+                        account: pin_for(&meta.accounts, &spec.agent, Some(account.clone())),
+                        id: new_session_id(),
+                        agent: spec.agent.clone(),
+                        title: spec.title.clone(),
+                        resume_id: Some(id.clone()),
+                        mode: SessionMode::Chat,
+                        permission_mode: spec.permission_mode,
+                        model: spec.model.clone(),
+                        effort: spec.effort.clone(),
+                    };
+                    meta.sessions.push(fresh.clone());
+                    fresh
+                }
+            }
+        };
+        // Started afresh on the replaced copy, whether it was running or not.
+        self.manager.dispose(&copy.id);
+        self.start_session(
+            &workspace,
+            &root,
+            &folders,
+            &accounts,
+            instructions.as_deref(),
+            &copy,
+        );
+        let _ = self.reset_tx.send(copy.id.clone());
+        self.persist();
+        self.emit_change();
+        let updated = touch(&self.touched, &copy.id);
+        let summary = SessionSummary {
+            id: copy.id.clone(),
+            account: session_account(&accounts, &copy),
+            agent: copy.agent.clone(),
+            status: Status::Idle,
+            title: copy.title.clone(),
+            topic: None,
+            subagents: Vec::new(),
+            activity: None,
+            mode: SessionMode::Chat,
+            permission_mode: copy.permission_mode,
+            model: copy.model.clone(),
+            effort: copy.effort.clone(),
+            context_tokens: None,
+            queued: Vec::new(),
+            queue_paused: false,
+            updated: Some(updated),
+        };
+        Ok(Some((workspace, summary)))
     }
 
     /// Sets a chat tab's permission mode (the composer dropdown): persists it for the next launch and,
@@ -1179,9 +1406,32 @@ impl WorkspaceService {
 
     /// Closes a tab (by session id) and disposes its PTY. A shell's id closes the shell, for every
     /// viewport.
+    /// A prompt was sent to a chat session. The first one says what a fresh conversation is about,
+    /// so a tab with no title of its own is called that rather than by its account. A slash
+    /// command (`/compact`) says nothing of the kind.
+    pub fn note_prompt(&self, session_id: &str, text: &str) {
+        let text = text.trim();
+        if text.is_empty() || text.starts_with('/') {
+            return;
+        }
+        let added = {
+            let mut topics = self.topics.lock().unwrap();
+            if topics.contains_key(session_id) {
+                false
+            } else {
+                topics.insert(session_id.to_string(), topic_of(text));
+                true
+            }
+        };
+        if added {
+            self.emit_change();
+        }
+    }
+
     pub fn close_session(&self, session_id: &str) {
         self.manager.dispose(session_id);
         self.queues.lock().unwrap().forget(session_id);
+        self.topics.lock().unwrap().remove(session_id);
         self.shells
             .lock()
             .unwrap()
@@ -1211,6 +1461,12 @@ impl WorkspaceService {
         for id in ids {
             self.manager.dispose(&id);
             self.queues.lock().unwrap().forget(&id);
+        }
+        // Its Browser tabs go with it.
+        let browser = self.browser.clone();
+        let gone = name.to_string();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { browser.remove_workspace(&gone).await });
         }
         // Its shells go with it.
         self.shells.lock().unwrap().retain(|(workspace, shell)| {
@@ -1275,8 +1531,10 @@ impl WorkspaceService {
                     accounts: meta.accounts.clone(),
                     sessions,
                     shells: self.shells_of(name),
+                    browser_tabs: self.browser.tabs_of(name),
                     muted: self.notifications.is_muted(name),
                     instructions: meta.instructions.clone(),
+                    color: meta.color.clone(),
                 }
             })
             .collect()
@@ -1314,6 +1572,7 @@ impl WorkspaceService {
                 .or_else(|| live_chat.as_ref().map(|s| s.status()))
                 .unwrap_or(Status::Idle),
             title: session.title.clone(),
+            topic: self.topics.lock().unwrap().get(&session.id).cloned(),
             subagents: live
                 .as_ref()
                 .map(|s| s.subagents())
@@ -1436,6 +1695,33 @@ impl WorkspaceService {
     /// The folders of a workspace that are git repositories, relative to its root ("" = the root
     /// itself), the root first. A workspace is often a folder of several repositories, where the
     /// root has no status of its own: these are what a viewport offers to look at instead.
+    /// The pull requests of the repository at `folder` that concern the person (see
+    /// [`crate::files::github`]). Goes to the network: call it off the message loop.
+    pub fn pull_requests(
+        &self,
+        workspace: &str,
+        folder: &str,
+        fresh: bool,
+    ) -> Result<crate::files::github::PullRequests, String> {
+        let dir = self
+            .workspace_dir(workspace, folder)
+            .ok_or_else(|| "That workspace or folder is gone.".to_string())?;
+        crate::files::github::list(&dir, fresh)
+    }
+
+    /// One pull request of the repository at `folder` in full. Goes to the network, as above.
+    pub fn pull_request(
+        &self,
+        workspace: &str,
+        folder: &str,
+        number: u32,
+    ) -> Result<soromi_protocol::PullRequestDetail, String> {
+        let dir = self
+            .workspace_dir(workspace, folder)
+            .ok_or_else(|| "That workspace or folder is gone.".to_string())?;
+        crate::files::github::detail(&dir, number)
+    }
+
     pub fn git_repos(&self, workspace: &str) -> Vec<String> {
         let found = {
             let metadata = self.metadata.lock().unwrap();
@@ -1609,6 +1895,45 @@ impl WorkspaceService {
 
     /// Lists the slash commands and skills available to a session's agent (Claude only for now).
     pub fn list_skills(&self, session_id: &str) -> Vec<soromi_protocol::Skill> {
+        match self.skill_places(session_id) {
+            Some((provider, dir, project_roots)) => {
+                crate::skills::skills_for(provider, &dir, &project_roots)
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Moves one of a session's commands or skills to the computer's Trash, where it can be
+    /// restored from: a command's file, a skill's folder (a link to one goes, not what it links
+    /// to). Every session that had it, in the project or under the account, loses it.
+    pub fn trash_skill(
+        &self,
+        session_id: &str,
+        skill: (
+            &str,
+            soromi_protocol::SkillKind,
+            soromi_protocol::SkillScope,
+        ),
+    ) -> anyhow::Result<()> {
+        let (provider, dir, project_roots) = self
+            .skill_places(session_id)
+            .ok_or_else(|| anyhow::anyhow!("that session is gone"))?;
+        let path = crate::skills::location(provider, &dir, &project_roots, skill)
+            .ok_or_else(|| anyhow::anyhow!("it isn't there any more"))?;
+        crate::files::reader::trash(&path)?;
+        Ok(())
+    }
+
+    /// Where a session's agent keeps commands and skills: its provider, its account's config dir,
+    /// and the folders the session runs at.
+    fn skill_places(
+        &self,
+        session_id: &str,
+    ) -> Option<(
+        &'static dyn crate::providers::Provider,
+        PathBuf,
+        Vec<PathBuf>,
+    )> {
         let resolved = {
             let metadata = self.metadata.lock().unwrap();
             metadata.iter().find_map(|(_, meta)| {
@@ -1622,21 +1947,17 @@ impl WorkspaceService {
                 })
             })
         };
-        let Some((agent, account, root, folders)) = resolved else {
-            return Vec::new();
-        };
+        let (agent, account, root, folders) = resolved?;
         let command = basename(agent.split_whitespace().next().unwrap_or(&agent));
         // Project skills live in the folders the session actually runs at (the selected work
         // folders), not just the workspace root.
         let (cwd, extra) = session_dirs(&root, &folders);
         let mut project_roots: Vec<PathBuf> = vec![PathBuf::from(cwd)];
         project_roots.extend(extra.into_iter().map(PathBuf::from));
-        let Some(provider) = crate::providers::provider(command) else {
-            return Vec::new();
-        };
+        let provider = crate::providers::provider(command)?;
         let dir = provider_config_dir(&account, provider);
 
-        crate::skills::skills_for(provider, &dir, &project_roots)
+        Some((provider, dir, project_roots))
     }
 
     /// Fetches plan usage for each agent active in a workspace, reading OAuth tokens from the
@@ -1735,6 +2056,7 @@ impl WorkspaceService {
             folders: meta.folders.clone(),
             accounts: meta.accounts.clone(),
             instructions: meta.instructions.clone(),
+            color: meta.color.clone(),
         };
         let path = Path::new(&meta.root).join("soromi.space.json");
         let json = serde_json::to_string_pretty(&config)?;
@@ -1786,6 +2108,8 @@ impl WorkspaceService {
     /// changes are not applied to running tabs: a session's cwd/add-dir is fixed at launch, and
     /// removing a folder should not kill a running agent. New tabs pick up the new folders. Keeps
     /// at least one folder: an empty list falls back to the whole root (`.`).
+    // One more than clippy likes: each is one of the settings screen's fields.
+    #[allow(clippy::too_many_arguments)]
     pub fn update_space(
         &self,
         name: &str,
@@ -1794,7 +2118,10 @@ impl WorkspaceService {
         folders: Vec<String>,
         root: Option<String>,
         instructions: Option<String>,
+        color: Option<String>,
     ) -> anyhow::Result<OpenResult> {
+        // `None` keeps the color; `Some("")` takes it away. Checked before anything is touched.
+        let color = color.as_deref().map(normalize_color).transpose()?;
         // Resolve (and validate) a rename up front, so we don't touch anything on a name clash.
         let rename = new_name
             .map(|n| n.trim().to_string())
@@ -1840,6 +2167,9 @@ impl WorkspaceService {
             meta.folders = folders.clone();
             meta.root = root.clone();
             meta.instructions = instructions.clone();
+            if let Some(color) = &color {
+                meta.color = color.clone();
+            }
             // A tab pinned to an account the workspace no longer binds for its agent goes back to
             // the workspace's first.
             for spec in &mut meta.sessions {
@@ -1900,6 +2230,7 @@ impl WorkspaceService {
                         *workspace = target.clone();
                     }
                 }
+                self.browser.rename_workspace(name, &target);
                 self.watcher.unwatch_workspace(name);
                 target
             }
@@ -1949,6 +2280,7 @@ impl WorkspaceService {
                 accounts: space.accounts,
                 sessions: space.sessions,
                 instructions: space.instructions,
+                color: space.color,
             },
         ));
     }
@@ -2173,7 +2505,12 @@ impl WorkspaceService {
                 .map(|path| read_transcript_seed(&path, provider))
                 .unwrap_or_default();
             let cwd = cwd.clone();
-            let env = env.clone();
+            let mut env = env.clone();
+            for (key, value) in provider.headless_env() {
+                if !env.iter().any(|(set, _)| set == key) {
+                    env.push((key.to_string(), value.to_string()));
+                }
+            }
             let id = session.id.clone();
             let permission_mode = session.permission_mode;
             let spawned = self.manager.ensure_chat(&session.id, move || {
@@ -2269,12 +2606,12 @@ impl WorkspaceService {
                         }
 
                         // Notify on entering an attention state, unless muted. With the user
-                        // here, only a paired device is told.
+                        // looking at the app, only a paired device is told.
                         if let Some(cue) = cue_for(status)
                             && !notifications.is_muted(&workspace)
                         {
                             let audience = presence.audience();
-                            if audience == Audience::Everyone {
+                            if audience.shown_here() {
                                 sound.play(cue);
                             }
                             // Waiting on a tool request: the banner says what it asks, and a
@@ -2468,7 +2805,7 @@ impl WorkspaceService {
         // While the user is looking at the app, a sound and banner here add nothing; only a paired
         // device is told then.
         let audience = self.presence.audience();
-        if audience == Audience::Everyone {
+        if audience.shown_here() {
             self.sound.play(cue);
         }
         let text = match agent {
@@ -2520,6 +2857,7 @@ impl WorkspaceService {
                 accounts: meta.accounts.clone(),
                 sessions: meta.sessions.clone(),
                 instructions: meta.instructions.clone(),
+                color: meta.color.clone(),
                 agent: None,
                 account: None,
             })
@@ -2647,6 +2985,13 @@ fn tool_activity(kind: ToolKind, name: &str, path: Option<&str>, body: Option<&s
 }
 
 /// Truncates to `max` chars with a trailing ellipsis (char-safe, unlike byte slicing).
+/// What a conversation is about, as a tab's name: its title or first prompt on one line, cut to
+/// the length a resumed conversation's title is.
+fn topic_of(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&line, RESUMED_TITLE_CHARS)
+}
+
 fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
@@ -2763,12 +3108,13 @@ fn awake_status(status: Status, subagents: &[SubAgent]) -> Status {
 }
 
 /// Where the person is, as far as banners go. `focused`: the app window on this computer is being
-/// looked at (set by the shell; false by default, so the standalone daemon always fires).
-/// `on_device`: a paired device drives the sessions, or did when its app went away and nobody here
-/// has acted since.
+/// looked at. `here`: someone is using this computer, in any app. Both are set by the shell and
+/// false by default, so a daemon without it fires everywhere. `on_device`: a paired device drives
+/// the sessions, or did when its app went away and nobody here has acted since.
 #[derive(Default)]
 struct Presence {
     focused: AtomicBool,
+    here: AtomicBool,
     on_device: AtomicBool,
 }
 
@@ -2776,18 +3122,21 @@ impl Presence {
     fn audience(&self) -> Audience {
         audience_for(
             self.focused.load(Ordering::Relaxed),
+            self.here.load(Ordering::Relaxed),
             self.on_device.load(Ordering::Relaxed),
         )
     }
 }
 
 /// Who a banner is for: the person on a device is told there, however the app on this computer
-/// is; otherwise it depends on whether the app here is being looked at.
-fn audience_for(focused: bool, on_device: bool) -> Audience {
+/// is; otherwise it depends on whether the app here is being looked at, or the computer used.
+fn audience_for(focused: bool, here: bool, on_device: bool) -> Audience {
     if on_device {
         Audience::Elsewhere
     } else if focused {
         Audience::Devices
+    } else if here {
+        Audience::Computer
     } else {
         Audience::Everyone
     }
@@ -2820,6 +3169,38 @@ fn session_dirs(root: &str, folders: &[String]) -> (String, Vec<String>) {
 /// The account bound to an agent, or the built-in `personal` default when unbound.
 /// The account a session runs under: the one it was pinned to, or else its workspace's first for
 /// its agent.
+/// Takes a session's conversation from one of its agent's accounts to another, for it to resume
+/// there. `false` when there was none, or the agent can't carry one over.
+fn carry_conversation(
+    session: &SessionSpec,
+    root: &str,
+    folders: &[String],
+    from: &str,
+    to: &str,
+    replace: bool,
+) -> bool {
+    let command = parse_agent_command(&session.agent)
+        .map(|parsed| parsed.command)
+        .unwrap_or_default();
+    let Some(provider) = crate::providers::provider(basename(&command)) else {
+        return false;
+    };
+    let (cwd, _) = session_dirs(root, folders);
+    let id = session.resume_id.as_deref().unwrap_or(&session.id);
+    let from = provider_config_dir(from, provider);
+    let to = provider_config_dir(to, provider);
+    match provider.carry_conversation(&from, &to, &cwd, id, replace) {
+        Ok(carried) => carried,
+        Err(error) => {
+            eprintln!(
+                "soromi: could not carry {}'s conversation to another account: {error}",
+                session.id
+            );
+            false
+        }
+    }
+}
+
 fn session_account(accounts: &[AgentAccount], session: &SessionSpec) -> String {
     session
         .account
@@ -2979,17 +3360,22 @@ mod tests {
 
     #[test]
     fn banners_follow_the_person() {
-        assert_eq!(audience_for(false, false), Audience::Everyone);
-        assert_eq!(audience_for(true, false), Audience::Devices);
+        // Nobody at the computer: everywhere, the phone in a pocket too.
+        assert_eq!(audience_for(false, false, false), Audience::Everyone);
+        // At the computer, in another app: shown here, not pushed.
+        assert_eq!(audience_for(false, true, false), Audience::Computer);
+        // Looking at the app: nothing here adds to it.
+        assert_eq!(audience_for(true, true, false), Audience::Devices);
         // On a device, the app here being on screen or not says nothing about where they are.
-        assert_eq!(audience_for(true, true), Audience::Elsewhere);
-        assert_eq!(audience_for(false, true), Audience::Elsewhere);
+        assert_eq!(audience_for(true, true, true), Audience::Elsewhere);
+        assert_eq!(audience_for(false, true, true), Audience::Elsewhere);
+        assert_eq!(audience_for(false, false, true), Audience::Elsewhere);
     }
 
     #[tokio::test]
     async fn banners_go_to_the_phone_that_drives_until_someone_here_acts() {
         let service = service();
-        service.set_focused(true);
+        service.set_focused(true, true);
         service.register_viewer(1, "Mac".into());
         service.register_device_viewer(2, "Phone".into(), "phone");
         assert_eq!(service.presence.audience(), Audience::Devices);
@@ -3194,13 +3580,70 @@ mod tests {
 
         let accounts = service.summaries()[0].accounts.clone();
         service
-            .update_space("kazomi", None, accounts, vec!["api".into()], None, None)
+            .update_space(
+                "kazomi",
+                None,
+                accounts,
+                vec!["api".into()],
+                None,
+                None,
+                None,
+            )
             .unwrap();
 
         assert_eq!(service.summaries()[0].folders, vec!["api".to_string()]);
 
         service.dispose();
         crate::home::set_soromi_home(None);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_tab_is_named_by_the_first_prompt_sent_to_it() {
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+
+        let root = tempfile::tempdir().unwrap();
+        let service = service();
+        service
+            .create_space(CreateSpaceInput {
+                name: "space".into(),
+                root: root.path().to_string_lossy().into_owned(),
+                agent: "bash".into(),
+                account: "personal".into(),
+                folders: Some(vec![".".into()]),
+            })
+            .unwrap();
+        let id = service
+            .open_session("space", "bash".into(), None, SessionMode::Terminal)
+            .unwrap()
+            .id;
+        let topic = |service: &WorkspaceService| {
+            service.summaries()[0]
+                .sessions
+                .iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.topic.clone())
+        };
+        assert_eq!(topic(&service), None);
+
+        // A slash command says nothing of what the conversation is about.
+        service.note_prompt(&id, "/compact");
+        assert_eq!(topic(&service), None);
+
+        service.note_prompt(&id, "  Fix the login\n  redirect on Safari  ");
+        assert_eq!(
+            topic(&service).as_deref(),
+            Some("Fix the login redirect on Safari")
+        );
+        // Later prompts leave it as it was.
+        service.note_prompt(&id, "now the tests");
+        assert_eq!(
+            topic(&service).as_deref(),
+            Some("Fix the login redirect on Safari")
+        );
+
+        service.dispose();
     }
 
     #[tokio::test]
@@ -3228,6 +3671,7 @@ mod tests {
                 Some("after".into()),
                 accounts,
                 vec![".".into()],
+                None,
                 None,
                 None,
             )
@@ -3452,8 +3896,16 @@ mod tests {
                 agent: "/bin/cat".into(),
             },
         ];
-        hub.update_space("kazomi", None, bindings.clone(), Vec::new(), None, None)
-            .unwrap();
+        hub.update_space(
+            "kazomi",
+            None,
+            bindings.clone(),
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         let first = hub.summaries()[0].sessions[0].id.clone();
         assert_eq!(account(&hub, &first), "personal");
 
@@ -3481,6 +3933,7 @@ mod tests {
             None,
             bindings[..1].to_vec(),
             Vec::new(),
+            None,
             None,
             None,
         )
@@ -3698,6 +4151,213 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
+    async fn a_tab_moved_to_another_account_of_its_agent_carries_its_conversation() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+        let root = tempfile::tempdir().unwrap();
+        let root_text = root
+            .path()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let project = |config: &Path| {
+            config.join("projects").join(
+                root_text
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect::<String>(),
+            )
+        };
+        // Two accounts, each with its own Claude login.
+        let personal = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        for (name, config) in [("personal", personal.path()), ("work", work.path())] {
+            let dir = home.path().join("accounts").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("profile.json"),
+                format!(
+                    r#"{{"name":"{name}","providers":{{"claude":{{"configDir":"{}"}}}}}}"#,
+                    config.display()
+                ),
+            )
+            .unwrap();
+        }
+        // A stand-in for `claude`, which notes how it was started.
+        let bin = tempfile::tempdir().unwrap();
+        let agent = bin.path().join("claude");
+        std::fs::write(
+            &agent,
+            format!(
+                "#!/bin/sh\necho \"$@\" > {}/args\nexec cat >/dev/null\n",
+                bin.path().display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let agent = agent.to_string_lossy().into_owned();
+        let args = bin.path().join("args");
+        let started_with = |what: &'static str| {
+            let args = args.clone();
+            move || std::fs::read_to_string(&args).is_ok_and(|text| text.contains(what))
+        };
+
+        // The conversation so far, under the first account, as far as it got before its limit.
+        let had = project(personal.path());
+        std::fs::create_dir_all(had.join("c2/subagents")).unwrap();
+        let said = concat!(
+            r#"{"type":"user","message":{"role":"user","content":"Fix the login bug"}}"#,
+            "\n"
+        );
+        std::fs::write(had.join("c2.jsonl"), said).unwrap();
+        std::fs::write(had.join("c2/subagents/agent-a1.jsonl"), "{}\n").unwrap();
+
+        let tab = |id: &str, resume: Option<&str>| SessionSpec {
+            account: None,
+            id: id.into(),
+            agent: agent.clone(),
+            title: None,
+            resume_id: resume.map(Into::into),
+            mode: SessionMode::Chat,
+            permission_mode: PermissionMode::default(),
+            model: Some("sonnet".into()),
+            effort: None,
+        };
+        let service = service();
+        service.register_space(PersistedSpace {
+            name: "kazomi".into(),
+            folders: vec![".".into()],
+            root: root_text.clone(),
+            accounts: ["personal", "work"]
+                .map(|id| AgentAccount {
+                    id: id.into(),
+                    agent: agent.clone(),
+                })
+                .to_vec(),
+            sessions: vec![tab("tab-1", Some("c2")), tab("tab-2", Some("gone"))],
+            instructions: None,
+            color: None,
+            agent: None,
+            account: None,
+        });
+
+        // Moved to the other account, the tab picks the conversation up there, model and all.
+        let _ = std::fs::remove_file(&args);
+        service.set_session_agent("tab-1", agent.clone(), Some("work".into()));
+        until(started_with("--resume c2")).await;
+        let has = project(work.path());
+        assert_eq!(std::fs::read_to_string(has.join("c2.jsonl")).unwrap(), said);
+        assert!(has.join("c2/subagents/agent-a1.jsonl").is_file());
+        assert!(std::fs::read_to_string(&args).unwrap().contains("sonnet"));
+        let summary = service.summaries()[0]
+            .sessions
+            .iter()
+            .find(|s| s.id == "tab-1")
+            .cloned()
+            .unwrap();
+        assert_eq!(summary.account, "work");
+
+        // One whose conversation isn't there to take starts a new one, under its own id.
+        let _ = std::fs::remove_file(&args);
+        service.set_session_agent("tab-2", agent.clone(), Some("work".into()));
+        until(started_with("--session-id tab-2")).await;
+
+        service.dispose();
+        crate::home::set_soromi_home(None);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_chat_tab_gets_the_artifact_tools_unless_its_account_turns_them_off() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+        let root = tempfile::tempdir().unwrap();
+        let root_text = root
+            .path()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let configs = tempfile::tempdir().unwrap();
+        // One account leaves it to Soromi; the other turned the Artifact tools off in its own env.
+        for (name, env) in [
+            ("personal", ""),
+            ("work", r#","env":{"CLAUDE_CODE_ARTIFACT":"0"}"#),
+        ] {
+            let dir = home.path().join("accounts").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("profile.json"),
+                format!(
+                    r#"{{"name":"{name}","providers":{{"claude":{{"configDir":"{}"{env}}}}}}}"#,
+                    configs.path().join(name).display()
+                ),
+            )
+            .unwrap();
+        }
+        // A stand-in for `claude`, which notes what it was started with.
+        let bin = tempfile::tempdir().unwrap();
+        let agent = bin.path().join("claude");
+        std::fs::write(
+            &agent,
+            format!(
+                "#!/bin/sh\necho \"$SOROMI_SESSION=${{CLAUDE_CODE_ARTIFACT-unset}}\" >> {}/started\nexec cat >/dev/null\n",
+                bin.path().display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let agent = agent.to_string_lossy().into_owned();
+        let tab = |id: &str, account: Option<&str>| SessionSpec {
+            account: account.map(Into::into),
+            id: id.into(),
+            agent: agent.clone(),
+            title: None,
+            resume_id: None,
+            mode: SessionMode::Chat,
+            permission_mode: PermissionMode::default(),
+            model: None,
+            effort: None,
+        };
+
+        let service = service();
+        service.register_space(PersistedSpace {
+            name: "kazomi".into(),
+            folders: vec![".".into()],
+            root: root_text,
+            accounts: ["personal", "work"]
+                .map(|id| AgentAccount {
+                    id: id.into(),
+                    agent: agent.clone(),
+                })
+                .to_vec(),
+            sessions: vec![tab("mine", None), tab("theirs", Some("work"))],
+            instructions: None,
+            color: None,
+            agent: None,
+            account: None,
+        });
+
+        // Started when a viewport first opens each, as tabs restored with the daemon are.
+        service.ensure_session("mine");
+        service.ensure_session("theirs");
+        let started = bin.path().join("started");
+        let lines = || std::fs::read_to_string(&started).unwrap_or_default();
+        until(|| lines().lines().count() == 2).await;
+        assert!(lines().contains("mine=1"), "{}", lines());
+        assert!(lines().contains("theirs=0"), "{}", lines());
+
+        service.dispose();
+        crate::home::set_soromi_home(None);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
     async fn earlier_conversations_are_listed_searched_and_resumed_as_a_tab() {
         let home = tempfile::tempdir().unwrap();
         crate::home::set_soromi_home(Some(home.path().to_path_buf()));
@@ -3766,6 +4426,7 @@ mod tests {
                 effort: None,
             }],
             instructions: None,
+            color: None,
             agent: None,
             account: None,
         });

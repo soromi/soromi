@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import { View } from 'react-native'
 
 //Components
-import { Button, Text } from '@/components'
+import { Button, StatusDot, Text } from '@/components'
 
 //Config
 import { defineStyles, useThemedStyles } from '@/config/theme'
@@ -16,7 +16,7 @@ import { LinkService } from '@/services/link'
 //Type
 import type { ApprovalProps } from '../types'
 
-/** A tool call waiting for the user to allow or deny it. */
+/** The tray's part for a tool call waiting for the user to allow or deny it. */
 export const Approval = (props: ApprovalProps) => {
   const styles = useThemedStyles(makeStyles)
   const session = props.session
@@ -33,12 +33,15 @@ export const Approval = (props: ApprovalProps) => {
   )
 
   return (
-    <View style={styles.card}>
-      <Text variant="bodySmSemiBold">
-        {CHAT.approval.lead}
-        <Text variant="mono">{props.approval.name}</Text>
-        {CHAT.approval.trail}
-      </Text>
+    <View style={styles.root}>
+      <View style={styles.title}>
+        <StatusDot status="waiting-input" />
+        <Text variant="bodySmSemiBold" style={styles.lead}>
+          {CHAT.approval.lead}
+          <Text variant="mono">{props.approval.name}</Text>
+          {CHAT.approval.trail}
+        </Text>
+      </View>
       {props.approval.path && (
         <Text variant="mono" tone="body" numberOfLines={1}>
           {props.approval.path}
@@ -69,16 +72,9 @@ export const Approval = (props: ApprovalProps) => {
 }
 
 const makeStyles = defineStyles((theme) => ({
-  card: {
-    gap: theme.spacing.sm,
-    marginHorizontal: theme.spacing.sm2,
-    marginBottom: theme.spacing.sm,
-    padding: theme.spacing.sm2,
-    borderRadius: theme.borderRadius.lg,
-    borderWidth: theme.borderWidth.hairline,
-    borderColor: theme.border.warn,
-    backgroundColor: theme.surface.raised,
-  },
+  root: { gap: theme.spacing.sm, padding: theme.spacing.sm2 },
+  title: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm2 },
+  lead: { flex: 1 },
   actions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',

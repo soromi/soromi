@@ -8,8 +8,20 @@ import {
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 
+//Components
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from '../components/ui/dialog'
+
 //Types
 import type { ChatFile } from '@soromi/protocol'
+
+//Utils
+import { cn } from '../lib/utils'
 
 /**
  * A message's attachments, rendered by format. Images tile into a thumbnail grid; every other kind
@@ -199,11 +211,11 @@ export function ResultImages({ files }: { files: ChatFile[] }) {
             className="h-40 w-40 animate-pulse rounded-lg bg-[var(--soromi-bg-hover)]"
           />
         ) : (
-          <img
+          <OpenableImage
             // biome-ignore lint/suspicious/noArrayIndexKey: a result's pictures have no stable id.
             key={index}
-            src={dataUrl(file)}
-            alt={file.filename ?? 'result'}
+            file={file}
+            alt="result"
             className="max-h-[420px] max-w-full rounded-lg border border-[var(--soromi-border)] object-contain"
           />
         ),
@@ -225,12 +237,60 @@ export function ImagePreview({ file }: { file: ChatFile }) {
   }
 
   return (
-    <img
-      src={dataUrl(file)}
-      alt={file.filename ?? 'attachment'}
-      title={file.filename ?? undefined}
+    <OpenableImage
+      file={file}
+      alt="attachment"
       className="h-24 w-24 rounded-lg border border-[var(--soromi-border)] object-cover"
     />
+  )
+}
+
+/**
+ * A picture that opens at full size when clicked: over the app, as large as the window allows,
+ * with its name under it. A click on it or around it, or Escape, closes it again.
+ */
+export function OpenableImage({
+  file,
+  alt,
+  className,
+}: {
+  file: ChatFile
+  alt: string
+  className: string
+}) {
+  const src = dataUrl(file)
+  const name = file.filename ?? alt
+
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          title={file.filename ?? undefined}
+          className="max-w-full cursor-zoom-in rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--soromi-accent)]"
+        >
+          <img src={src} alt={name} className={cn('block', className)} />
+        </button>
+      </DialogTrigger>
+      <DialogContent
+        hideClose
+        aria-describedby={undefined}
+        className="w-auto max-w-[92vw] justify-items-center gap-2 border-0 bg-transparent p-0 shadow-none"
+      >
+        <DialogClose asChild>
+          <button type="button" className="cursor-zoom-out">
+            <img
+              src={src}
+              alt={name}
+              className="block max-h-[85vh] max-w-[92vw] rounded-lg object-contain"
+            />
+          </button>
+        </DialogClose>
+        <DialogTitle className="rounded-md bg-[var(--soromi-bg-sidebar)] px-2 py-1 font-normal text-[12.5px] text-[var(--soromi-text-dim)]">
+          {name}
+        </DialogTitle>
+      </DialogContent>
+    </Dialog>
   )
 }
 

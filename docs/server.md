@@ -88,6 +88,38 @@ soromi revoke <id or name>
 The app can be paired with several computers (your Mac, this server) and moves between them from
 its home's title.
 
+## The Browser tab
+
+A session's Browser tab runs pages on the server, so a phone can look at a dev server listening on
+its `localhost`. It needs a Chromium-based browser on the server (Google Chrome, Microsoft Edge,
+Brave, Chromium or Vivaldi, found on the `PATH`, or named by `SOROMI_BROWSER`), and is off until it
+is turned on:
+
+```bash
+soromi browser          # whether it is on, and the browser it would use
+soromi browser on
+soromi browser off
+```
+
+The browser runs headless with a profile of its own (`~/.soromi/browser/profile`), only while
+someone is looking at a page, and stops a while after they leave. As root, as in a container, it
+runs without Chromium's sandbox, which refuses to run as root otherwise.
+
+## Models
+
+The composer's model picker starts from a list Soromi ships with. To pick up a model released
+since, ask the agents installed on the server which models they offer now (the desktop app does
+the same from Settings > Models):
+
+```bash
+soromi models           # what each agent offers, and where the list came from
+soromi models refresh   # ask the installed agents again
+```
+
+Claude Code is asked through the handshake that opens a headless session and Codex with `codex
+debug models`; neither costs a request to a model. The answers are kept in `~/.soromi/models.json`,
+laid over Soromi's own list, which keeps the older models the agents no longer list.
+
 ## Without the installer
 
 To build it yourself instead (a machine with no release build, or to run your own changes), with
@@ -112,4 +144,5 @@ The daemon reads `~/.soromi/config.json` and these environment variables. The se
 | `SOROMI_DIRECT_PORT` | The direct route's port (default `8318`). |
 | `SOROMI_RELAY_URL`, `SOROMI_RELAY_ACCESS_KEY` | A relay of your own instead of Soromi's. |
 | `SOROMI_HOME` | Where the daemon keeps its state (default `~/.soromi`). |
+| `SOROMI_BROWSER` | The Chromium-based browser for the Browser tab, by its path, ahead of any found. |
 | `SOROMI_LAUNCHER` | What started the daemon, which it tells every app that connects: `desktop` (the Soromi app sets it), `service` (the service sets it; systemd is also recognized on its own) or `cli`, the default. Apps can offer more or less depending on it. |

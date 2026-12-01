@@ -2,8 +2,8 @@
 //! shows them: named by the title they were given (`/rename`) or else their first prompt, with the
 //! last thing asked. And a search through what was said in one.
 
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -33,6 +33,93 @@ pub fn list(project: &Path) -> Vec<Conversation> {
         .flatten()
         .filter_map(|entry| read(&entry.path()))
         .collect()
+}
+
+/// Copies the conversation `id` from one account's project folder to another's, where `--resume`
+/// finds it: its file, and the folder beside it with what its background agents said and the tool
+/// output kept apart. The file is written whole before it takes the place of an older copy, so the
+/// agent never resumes half of one. `false` when there is no such conversation, or when the other
+/// account has a different one under that id (a tab moved there before conversations were carried
+/// started one of its own): that one is left as it is, unless `replace`, which the person asks for
+/// by handing the conversation over.
+pub fn carry_over(from: &Path, to: &Path, id: &str, replace: bool) -> io::Result<bool> {
+    // An id names a file, never a path.
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Ok(false);
+    }
+    let source = from.join(format!("{id}.jsonl"));
+    if !source.is_file() {
+        return Ok(false);
+    }
+    // Two accounts on one login folder already share its conversations.
+    if same_folder(from, to) {
+        return Ok(true);
+    }
+    let target = to.join(format!("{id}.jsonl"));
+    if target.exists() && !replace && !starts_with(&source, &target)? {
+        return Ok(false);
+    }
+    fs::create_dir_all(to)?;
+    // Not a `.jsonl` while it is written, so nothing lists it as a conversation.
+    let partial = to.join(format!("{id}.jsonl.carrying"));
+    if let Err(error) = fs::copy(&source, &partial) {
+        let _ = fs::remove_file(&partial);
+        return Err(error);
+    }
+    fs::rename(&partial, &target)?;
+    let beside = from.join(id);
+    if beside.is_dir() {
+        copy_folder(&beside, &to.join(id))?;
+    }
+    Ok(true)
+}
+
+/// Whether the file at `start` is the beginning of the one at `path`: an older copy of a
+/// conversation, which is only ever added to.
+fn starts_with(path: &Path, start: &Path) -> io::Result<bool> {
+    if fs::metadata(start)?.len() > fs::metadata(path)?.len() {
+        return Ok(false);
+    }
+    let mut whole = BufReader::new(File::open(path)?);
+    let mut begun = BufReader::new(File::open(start)?);
+    let (mut a, mut b) = ([0u8; 8192], [0u8; 8192]);
+    loop {
+        let read = begun.read(&mut b)?;
+        if read == 0 {
+            return Ok(true);
+        }
+        whole.read_exact(&mut a[..read])?;
+        if a[..read] != b[..read] {
+            return Ok(false);
+        }
+    }
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// A folder's files and folders, copied over what is there. Links are left behind.
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 /// One conversation, from its file.
@@ -242,6 +329,72 @@ mod tests {
         format!(
             r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}"#
         )
+    }
+
+    #[test]
+    fn a_conversation_is_carried_to_another_account_with_its_agents_and_over_an_older_copy() {
+        let from = tempfile::tempdir().unwrap();
+        let to = tempfile::tempdir().unwrap();
+        let to = to.path().join("projects/-work");
+        write(
+            from.path(),
+            "c1",
+            &[SETTINGS, &prompt("Fix the login bug"), &reply("Done")],
+        );
+        let agents = from.path().join("c1/subagents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("agent-a1.jsonl"), "{}\n").unwrap();
+        // What an earlier move left there, since gone on under the other account.
+        std::fs::create_dir_all(&to).unwrap();
+        write(&to, "c1", &[SETTINGS, &prompt("Fix the login bug")]);
+
+        assert!(carry_over(from.path(), &to, "c1", false).unwrap());
+
+        assert_eq!(
+            std::fs::read(to.join("c1.jsonl")).unwrap(),
+            std::fs::read(from.path().join("c1.jsonl")).unwrap()
+        );
+        assert!(to.join("c1/subagents/agent-a1.jsonl").is_file());
+        assert!(!to.join("c1.jsonl.carrying").exists());
+    }
+
+    #[test]
+    fn nothing_is_carried_without_a_conversation_or_out_of_the_folder() {
+        let from = tempfile::tempdir().unwrap();
+        let to = tempfile::tempdir().unwrap();
+        assert!(!carry_over(from.path(), to.path(), "c1", false).unwrap());
+        write(from.path(), "c1", &[SETTINGS]);
+        assert!(!carry_over(from.path(), to.path(), "../c1", false).unwrap());
+        assert!(!carry_over(from.path(), to.path(), "", false).unwrap());
+        assert_eq!(std::fs::read_dir(to.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn another_conversation_under_the_same_id_is_left_as_it_is() {
+        let from = tempfile::tempdir().unwrap();
+        let to = tempfile::tempdir().unwrap();
+        let mine = write(from.path(), "c1", &[SETTINGS, &prompt("Fix the login bug")]);
+        let theirs = write(to.path(), "c1", &[SETTINGS, &prompt("Write the docs")]);
+        let before = std::fs::read(&theirs).unwrap();
+
+        assert!(!carry_over(from.path(), to.path(), "c1", false).unwrap());
+        assert_eq!(std::fs::read(&theirs).unwrap(), before);
+        // Handed over on purpose, the other account's copy gives way to this one.
+        assert!(carry_over(from.path(), to.path(), "c1", true).unwrap());
+        assert_eq!(
+            std::fs::read(&theirs).unwrap(),
+            std::fs::read(&mine).unwrap()
+        );
+    }
+
+    #[test]
+    fn accounts_on_one_login_folder_leave_the_conversation_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "c1", &[SETTINGS, &prompt("Fix the login bug")]);
+        let before = std::fs::read(&path).unwrap();
+
+        assert!(carry_over(dir.path(), dir.path(), "c1", false).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     #[test]

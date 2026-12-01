@@ -34,6 +34,8 @@ pub async fn run(command: Command) -> i32 {
         Command::Devices => devices().await,
         Command::Revoke { device } => revoke(&device).await,
         Command::Spaces => spaces().await,
+        Command::Browser { enabled } => browser(enabled).await,
+        Command::Models { refresh } => models(refresh).await,
         Command::Add {
             dir,
             name,
@@ -266,6 +268,101 @@ async fn revoke(target: &str) -> anyhow::Result<()> {
     client.close().await;
 
     println!("Revoked \"{}\". It can no longer connect.", device.name);
+    Ok(())
+}
+
+/// Says where the Browser tab stands, after turning it on or off when told to. Turning it on needs
+/// a Chromium-based browser here, which it says when there is none.
+async fn browser(enabled: Option<bool>) -> anyhow::Result<()> {
+    let mut client = LocalClient::connect().await?;
+    let status = |message| match message {
+        ServerMessage::Browser { status } => Some(status),
+        _ => None,
+    };
+    let mut now = client.request(ClientMessage::GetBrowser, status).await?;
+    if let Some(enabled) = enabled {
+        if enabled && now.installed.is_empty() {
+            client.close().await;
+            anyhow::bail!(
+                "no Chromium-based browser found. Install Google Chrome, Microsoft Edge, Brave or \
+                 Chromium, or point SOROMI_BROWSER at one, then try again."
+            );
+        }
+        now = client
+            .request(
+                ClientMessage::SetBrowser {
+                    enabled,
+                    path: None,
+                },
+                status,
+            )
+            .await?;
+    }
+    client.close().await;
+
+    println!("Browser tab: {}", if now.enabled { "on" } else { "off" });
+    if now.installed.is_empty() {
+        println!(
+            "No Chromium-based browser found. It needs Google Chrome, Microsoft Edge, Brave or Chromium."
+        );
+    }
+    for browser in &now.installed {
+        let used = now.path.as_deref() == Some(browser.path.as_str());
+        println!(
+            "{} {}  {}{}",
+            browser.name,
+            browser.version.as_deref().unwrap_or(""),
+            browser.path,
+            if used { "  (in use)" } else { "" }
+        );
+    }
+    Ok(())
+}
+
+/// How long asking every installed agent for its models may take: each has half a minute.
+const MODELS_REFRESH_LIMIT: Duration = Duration::from_secs(75);
+
+async fn models(refresh: bool) -> anyhow::Result<()> {
+    let mut client = LocalClient::connect().await?;
+    let mut failed = Vec::new();
+    if refresh {
+        println!("Asking the agents installed here which models they offer…");
+        client.send(ClientMessage::RefreshModels).await?;
+        failed = client
+            .answer_within(MODELS_REFRESH_LIMIT, |message| match message {
+                ServerMessage::ModelsRefreshed { failed } => Some(failed),
+                _ => None,
+            })
+            .await?;
+    }
+    let catalog = client
+        .request(ClientMessage::ListModels, |message| match message {
+            ServerMessage::ModelCatalog { catalog } => Some(catalog),
+            _ => None,
+        })
+        .await?;
+    client.close().await;
+
+    let mut providers: Vec<_> = catalog.into_iter().collect();
+    providers.sort_by(|a, b| a.0.cmp(&b.0));
+    for (provider, models) in providers {
+        match &models.listed_by {
+            Some(by) => println!("{provider}, as listed by {by}"),
+            None => {
+                println!("{provider}, Soromi's own list (`soromi models refresh` asks the agent)")
+            }
+        }
+        if let Some(failure) = failed.iter().find(|failure| failure.provider == provider) {
+            println!("  couldn't refresh: {}", failure.message);
+        }
+        for model in &models.models {
+            println!(
+                "  {:<24} {}",
+                model.value.as_deref().unwrap_or("(default)"),
+                model.description
+            );
+        }
+    }
     Ok(())
 }
 

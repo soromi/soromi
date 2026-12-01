@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use soromi_protocol::{Status, ToolApproval};
+use soromi_protocol::{FormFieldKind, Status, ToolApproval};
 use tokio::sync::broadcast;
 
 use super::notifier::{Notification, Notifier};
@@ -35,6 +35,10 @@ pub enum Audience {
     /// Nobody is looking at the app on this computer: it shows the banner, and so does every
     /// paired device (pushed to one that is put away).
     Everyone,
+    /// Someone is at this computer, in another app: the banner is shown here, where they are, and
+    /// a phone that is put away is left alone. A paired device whose app is open is still told,
+    /// as with `Devices`.
+    Computer,
     /// Someone is looking at the app on this computer, where a banner adds nothing. A paired
     /// device whose app is open is still told: it may be in the hands of someone who is not at
     /// the computer, and only the device knows whether its own screen is being looked at. A phone
@@ -44,6 +48,18 @@ pub enum Audience {
     /// away and nobody at the computer has acted since. The computer stays quiet, whether or not
     /// its app is on screen; every device is told, and one that is put away is pushed it.
     Elsewhere,
+}
+
+impl Audience {
+    /// Whether this computer shows the banner and plays its sound.
+    pub fn shown_here(self) -> bool {
+        matches!(self, Audience::Everyone | Audience::Computer)
+    }
+
+    /// Whether a phone that is put away is pushed it.
+    pub fn pushed(self) -> bool {
+        matches!(self, Audience::Everyone | Audience::Elsewhere)
+    }
 }
 
 /// Where a banner can go: this machine's notifier, the desktop shell, the paired devices.
@@ -64,11 +80,10 @@ impl Outlets {
     fn send(&self, banner: WireNotification) {
         // A send with nobody subscribed is an error that means just that.
         let _ = self.device_tx.send(banner.clone());
-        if banner.audience == Audience::Devices {
-            return;
+        if banner.audience.pushed() {
+            self.push.deliver(&banner);
         }
-        self.push.deliver(&banner);
-        if banner.audience == Audience::Elsewhere {
+        if !banner.audience.shown_here() {
             return;
         }
         if self.wire_tx.receiver_count() > 0 {
@@ -231,7 +246,9 @@ impl NotificationController {
             body,
             workspace: workspace.to_string(),
             session: session.map(str::to_string),
-            approval: approval.map(|approval| approval.id),
+            approval: approval
+                .filter(answerable_from_banner)
+                .map(|approval| approval.id),
             audience,
         });
     }
@@ -301,7 +318,9 @@ impl NotificationController {
                     body,
                     workspace,
                     session: Some(session),
-                    approval: approval.map(|approval| approval.id),
+                    approval: approval
+                        .filter(answerable_from_banner)
+                        .map(|approval| approval.id),
                     audience: Audience::Everyone,
                 });
             }
@@ -334,9 +353,29 @@ fn asks(approval: &ToolApproval) -> String {
                 line.to_string()
             }
         });
-    match detail {
-        Some(detail) => format!("asks to use {}: {detail}", approval.name),
-        None => format!("asks to use {}", approval.name),
+    match (detail, &approval.form) {
+        // An MCP server's question, in its words.
+        (Some(detail), Some(_)) => format!("{} asks: {detail}", approval.name),
+        (None, Some(_)) => format!("{} needs your input", approval.name),
+        (Some(detail), None) => format!("asks to use {}: {detail}", approval.name),
+        (None, None) => format!("asks to use {}", approval.name),
+    }
+}
+
+/// Whether a banner's Allow and Deny can answer it: a tool's request, or an MCP server's plain yes
+/// or no. One with a form to fill in or a page to open is answered in the app, which the banner
+/// opens.
+fn answerable_from_banner(approval: &ToolApproval) -> bool {
+    match &approval.form {
+        None => true,
+        Some(form) => {
+            form.url.is_none()
+                && match form.fields.as_slice() {
+                    [] => true,
+                    [field] => field.kind == FormFieldKind::Boolean,
+                    _ => false,
+                }
+        }
     }
 }
 
@@ -359,6 +398,7 @@ mod tests {
             path: path.map(str::to_string),
             body: body.map(str::to_string),
             kind: soromi_protocol::ToolKind::default(),
+            form: None,
         };
 
         assert_eq!(
@@ -375,6 +415,61 @@ mod tests {
     }
 
     use super::*;
+
+    fn question(fields: Vec<soromi_protocol::FormField>, url: Option<&str>) -> ToolApproval {
+        ToolApproval {
+            id: "e1".into(),
+            name: "tablepro".into(),
+            path: None,
+            body: Some("Allow a query on 'Bookr - Stg'?".into()),
+            kind: soromi_protocol::ToolKind::Other,
+            form: Some(soromi_protocol::ApprovalForm {
+                server: "tablepro".into(),
+                message: "Allow a query on 'Bookr - Stg'?".into(),
+                url: url.map(str::to_string),
+                fields,
+            }),
+        }
+    }
+
+    fn form_field(kind: FormFieldKind) -> soromi_protocol::FormField {
+        soromi_protocol::FormField {
+            name: "approve".into(),
+            title: None,
+            description: None,
+            kind,
+            required: true,
+            default: None,
+            choices: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_servers_question_says_who_asks_and_what() {
+        let asked = question(vec![form_field(FormFieldKind::Boolean)], None);
+        assert_eq!(
+            asks(&asked),
+            "tablepro asks: Allow a query on 'Bookr - Stg'?"
+        );
+    }
+
+    #[test]
+    fn only_a_plain_yes_or_no_is_answered_from_a_banner() {
+        assert!(answerable_from_banner(&question(
+            vec![form_field(FormFieldKind::Boolean)],
+            None
+        )));
+        assert!(answerable_from_banner(&question(Vec::new(), None)));
+        // Something to type, or a page to open: that is done in the app.
+        assert!(!answerable_from_banner(&question(
+            vec![form_field(FormFieldKind::Text)],
+            None
+        )));
+        assert!(!answerable_from_banner(&question(
+            Vec::new(),
+            Some("https://example.com/authorize")
+        )));
+    }
 
     #[derive(Default)]
     struct Recording {
@@ -397,6 +492,7 @@ mod tests {
                 path: None,
                 body: Some("pnpm test".into()),
                 kind: soromi_protocol::ToolKind::default(),
+                form: None,
             })
         }));
         let mut device = ctrl.subscribe_devices();
@@ -440,6 +536,7 @@ mod tests {
                 path: None,
                 body: Some("pnpm test".into()),
                 kind: soromi_protocol::ToolKind::default(),
+                form: None,
             })
         }));
         let mut device = ctrl.subscribe_devices();
@@ -550,6 +647,28 @@ mod tests {
 
         // With the person at the computer instead, the phone in a pocket is left alone.
         ctrl.fire("kazomi", Some("s1"), "finished", Audience::Devices);
+        assert_eq!(*pushes.0.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn with_the_person_at_the_computer_in_another_app_it_shows_here_and_pushes_nothing() {
+        let rec = Arc::new(Recording::default());
+        let pushes = Arc::new(Pushes::default());
+        let push = PushService::new(pushes.clone(), None);
+        push.register("phone", Some("ExponentPushToken[abc]".into()));
+        let ctrl = NotificationController::with_push(rec.clone(), DEBOUNCE, Arc::new(push));
+        let mut device = ctrl.subscribe_devices();
+        let mut shell = ctrl.subscribe_wire();
+
+        ctrl.fire("kazomi", Some("s1"), "finished", Audience::Computer);
+
+        assert!(shell.try_recv().is_ok());
+        // A device whose app is open is told over its link; one in a pocket is not pushed.
+        assert!(device.try_recv().is_ok());
+        assert_eq!(*pushes.0.lock().unwrap(), 0);
+
+        // Once they have left the computer, the phone is pushed again.
+        ctrl.fire("kazomi", Some("s1"), "finished", Audience::Everyone);
         assert_eq!(*pushes.0.lock().unwrap(), 1);
     }
 

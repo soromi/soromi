@@ -8,7 +8,7 @@ import { CHAT } from './constants/chat'
 
 //Type
 import type { AgentOption, ChatRow, ModelOption, ProviderModels, ToolDiffLine } from '@soromi/core'
-import type { ChatEvent, ChatFile } from '@soromi/protocol'
+import type { ChatEvent, ChatFile, FormField } from '@soromi/protocol'
 import type { Href } from 'expo-router'
 import type { Attachment } from '@/states/chat/chat.state.type'
 import type { AttachFit, AttachLimit, Clipped } from './types'
@@ -111,9 +111,13 @@ export const findModel = (models: ProviderModels, key: string): ModelOption | un
 export const getAgentName = (option: AgentOption): string =>
   `${option.label} (${option.accountLabel})`
 
-/** What is asked before a chat is restarted under another agent. */
-export const getSwitchMessage = (option: AgentOption): string =>
-  `${CHAT.agent.confirm.lead}${getAgentName(option)}${CHAT.agent.confirm.trail}`
+/**
+ * What is asked before a chat is restarted under another agent or account: whether it carries on
+ * with the conversation there (`carries`, another account of an agent that takes it along) or
+ * starts a new one.
+ */
+export const getSwitchMessage = (option: AgentOption, carries: boolean): string =>
+  `${CHAT.agent.confirm.lead}${getAgentName(option)}${carries ? CHAT.agent.confirm.carry : CHAT.agent.confirm.trail}`
 
 /** "3 agents working in the background". */
 export const getAgentsLabel = (count: number): string =>
@@ -151,3 +155,23 @@ export const getImageUri = (file: ChatFile): string | null =>
 /** What a deferred file is asked for under, once per connection. */
 export const getFetchKey = (log: string, seq: number, index: number): string =>
   `${log}:${seq}:${index}`
+
+/** Each field of an MCP server's form, with the value it starts at, as text. */
+export const getFormValues = (fields: FormField[]): Record<string, string> =>
+  Object.fromEntries(
+    fields.map((field) => [
+      field.name,
+      field.default ?? (field.kind === 'boolean' ? 'false' : (field.choices[0]?.value ?? '')),
+    ]),
+  )
+
+/**
+ * The one box to check when that is all a server's form is: a plain yes or no, answered by the
+ * buttons alone, so there is no box to forget to tick.
+ */
+export const getLoneBox = (fields: FormField[]): FormField | null =>
+  fields.length === 1 && fields[0]?.kind === 'boolean' ? fields[0] : null
+
+/** Whether a field the server needs is still empty. A box always has a value. */
+export const isFormMissing = (fields: FormField[], values: Record<string, string>): boolean =>
+  fields.some((field) => field.required && field.kind !== 'boolean' && !values[field.name]?.trim())

@@ -64,6 +64,7 @@ export const CHAT: ChatConfig = {
       title: 'Switch agent or account?',
       lead: 'This chat will restart under ',
       trail: ', as a new conversation. The current one stays on your computer.',
+      carry: ', carrying on with this conversation.',
       cancel: 'Cancel',
       confirm: 'Switch',
     },
@@ -74,6 +75,15 @@ export const CHAT: ChatConfig = {
     allow: 'Allow',
     deny: 'Deny',
     bodyLines: 6,
+  },
+  question: {
+    asks: (server) => `${server} asks`,
+    accept: 'Accept',
+    decline: 'Decline',
+    done: 'Done',
+    openPage: 'Open the page, and finish there',
+    required: ' *',
+    detailLines: 8,
   },
   working: {
     separator: ' · ',
@@ -136,7 +146,7 @@ export const CHAT: ChatConfig = {
   },
   context: {
     lead: 'Context is ',
-    trail: '% full. Compact to free up space, or the agent will compact on its own soon.',
+    trail: '% full — the agent will compact it soon on its own.',
     compact: 'Compact',
     clear: 'Clear',
     dismiss: 'Dismiss',

@@ -28,10 +28,14 @@
   --soromi-bg-bubble: #2a2a2a;
   /* A dropdown or field that stands on its own. */
   --soromi-bg-field: #1f1f1f;
+  /* The tab over the chat composer (context warning, agents at work, queue). */
+  --soromi-bg-tray: #161617;
   --soromi-focus-ring: #3ecf8e;
   --soromi-border: #2a2a2a;
   --soromi-border-subtle: #1f1f1f;
   --soromi-border-strong: #363636;
+  /* The edge of the content panel floating on the shell. */
+  --soromi-border-panel: #1f1f1f;
   --soromi-text: #f0f0f0;
   --soromi-text-dim: #cccccc;
   --soromi-text-muted: #8a8a8a;
@@ -128,10 +132,12 @@
   --soromi-bg-inset: #f7f7f5;
   --soromi-bg-bubble: #efefeb;
   --soromi-bg-field: #ffffff;
+  --soromi-bg-tray: #f7f7f5;
   --soromi-focus-ring: rgb(18 160 102 / 35%);
   --soromi-border: #e2e2de;
   --soromi-border-subtle: #ebebe8;
   --soromi-border-strong: #d2d2cc;
+  --soromi-border-panel: #e4e4e0;
   --soromi-text: #1c1c1a;
   --soromi-text-dim: #43433f;
   --soromi-text-muted: #6b6b65;
@@ -163,8 +169,8 @@
   --soromi-diff-del-bg: #fcecec;
   --soromi-diff-del-text: #c23b3b;
 
-  --soromi-shadow-panel:
-    0 0 0 1px rgb(28 28 26 / 3%), 0 1px 2px rgb(28 28 26 / 5%), 0 8px 28px rgb(28 28 26 / 6%);
+  /* The panel's edge is its border alone, so it reads as one clean line; the shadow only lifts it. */
+  --soromi-shadow-panel: 0 1px 2px rgb(28 28 26 / 3%);
   --soromi-shadow-popover:
     0 0 0 1px rgb(28 28 26 / 3%), 0 4px 12px rgb(28 28 26 / 6%), 0 16px 40px rgb(28 28 26 / 10%);
   --soromi-shadow-float:
@@ -237,5 +243,36 @@
   .soromi-bar {
     animation: none;
     opacity: 0.75;
+  }
+}
+
+/* The working mark: nine amber pixels, a spark stepping around the ring (the middle one stays
+   dim). Each pixel runs the same fade, offset in time; see `WorkingMark`. */
+@keyframes soromi-pix {
+  0% {
+    opacity: 1;
+  }
+  12.5% {
+    opacity: 0.7;
+  }
+  25% {
+    opacity: 0.42;
+  }
+  37.5% {
+    opacity: 0.25;
+  }
+  50%,
+  100% {
+    opacity: 0.18;
+  }
+}
+.soromi-pix {
+  animation: soromi-pix 0.96s steps(1, end) infinite;
+  opacity: 0.18;
+}
+@media (prefers-reduced-motion: reduce) {
+  .soromi-pix {
+    animation: none;
+    opacity: 0.7;
   }
 }

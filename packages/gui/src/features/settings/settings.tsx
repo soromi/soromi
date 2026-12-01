@@ -6,16 +6,30 @@ import {
   NavAboutIcon,
   NavAccountsIcon,
   NavAppearanceIcon,
+  NavBrowserIcon,
+  NavModelsIcon,
   NavNotificationsIcon,
   NavRemoteIcon,
+  NavReviewIcon,
 } from './nav-icons'
 import { AboutSection } from './sections/about'
 import { AccountsSection } from './sections/accounts'
 import { AppearanceSection } from './sections/appearance'
+import { BrowserSection } from './sections/browser'
+import { ReviewSection } from './sections/review'
+import { ModelsSection } from './sections/models'
 import { NotificationsSection } from './sections/notifications'
 import { RemoteSettings } from './remote-settings'
 
-type SettingsSection = 'accounts' | 'appearance' | 'notifications' | 'remote' | 'about'
+type SettingsSection =
+  | 'accounts'
+  | 'models'
+  | 'appearance'
+  | 'notifications'
+  | 'browser'
+  | 'review'
+  | 'remote'
+  | 'about'
 
 /**
  * Settings overlay: a left nav whose items switch the content to their own pane. Each pane is its own
@@ -36,6 +50,12 @@ export function Settings() {
             onClick={() => setSection('accounts')}
           />
           <OverlayNavItem
+            icon={<NavModelsIcon />}
+            label="Models"
+            active={section === 'models'}
+            onClick={() => setSection('models')}
+          />
+          <OverlayNavItem
             icon={<NavAppearanceIcon />}
             label="Appearance"
             active={section === 'appearance'}
@@ -46,6 +66,18 @@ export function Settings() {
             label="Notifications"
             active={section === 'notifications'}
             onClick={() => setSection('notifications')}
+          />
+          <OverlayNavItem
+            icon={<NavBrowserIcon />}
+            label="Browser"
+            active={section === 'browser'}
+            onClick={() => setSection('browser')}
+          />
+          <OverlayNavItem
+            icon={<NavReviewIcon />}
+            label="Code review"
+            active={section === 'review'}
+            onClick={() => setSection('review')}
           />
           <OverlayNavItem
             icon={<NavRemoteIcon />}
@@ -65,8 +97,11 @@ export function Settings() {
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto max-w-[680px] px-8 pt-10 pb-24">
           {section === 'accounts' && <AccountsSection />}
+          {section === 'models' && <ModelsSection />}
           {section === 'appearance' && <AppearanceSection />}
           {section === 'notifications' && <NotificationsSection />}
+          {section === 'browser' && <BrowserSection />}
+          {section === 'review' && <ReviewSection />}
           {section === 'remote' && <RemoteSettings />}
           {section === 'about' && <AboutSection />}
         </div>

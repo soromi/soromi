@@ -16,7 +16,7 @@ import type { AgentAccountsProps } from '../types'
 
 /**
  * One agent's card: its name, the accounts it runs under in this workspace (the first being its
- * sessions' own), and the way to add another that configures it.
+ * sessions' own), and the way to add another: one that configures it, or a new one.
  */
 export const AgentAccounts = (props: AgentAccountsProps) => {
   const styles = useThemedStyles(makeStyles)
@@ -38,9 +38,7 @@ export const AgentAccounts = (props: AgentAccountsProps) => {
           onRemove={props.onRemove}
         />
       ))}
-      {props.spare.length > 0 && (
-        <AddAccount key="add" agent={agent} spare={props.spare} onAdd={props.onAdd} />
-      )}
+      <AddAccount key="add" agent={agent} spare={props.spare} onAdd={props.onAdd} />
     </Card>
   )
 }

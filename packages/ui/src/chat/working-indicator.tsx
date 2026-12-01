@@ -33,10 +33,10 @@ function useElapsed(since: number | null | undefined): number {
 }
 
 /**
- * Live "agent is working" indicator: an accent icon plus a shimmering, cycling status word, the
- * running clock (`6m 55s`), and — when known — the turn's context tokens (`↓ 6.0k tokens`) — the way
- * Claude Code rotates its spinner words. The `--color-background` override flips the AI Elements
- * Shimmer's sweep to a light highlight, since our app background is dark.
+ * Live "agent is working" indicator: the pixel mark, a shimmering, cycling status word, the running
+ * clock (`6m 55s`), and — when known — the turn's context tokens (`↓ 6.0k tokens`) — the way Claude
+ * Code rotates its spinner words. The `--color-background` override flips the AI Elements Shimmer's
+ * sweep to a light highlight, since our app background is dark.
  *
  * Owns its own word + second timers so those ticks re-render only this indicator, not the whole view.
  */
@@ -57,7 +57,7 @@ export function WorkingIndicator({
       className="flex items-center gap-2 py-1 text-[13px] leading-none"
       style={{ '--color-background': 'var(--soromi-text)' } as CSSProperties}
     >
-      <WorkingMark size={11} />
+      <WorkingMark size={12} />
       <Shimmer duration={1.6}>{word}</Shimmer>
       <span className="text-[var(--soromi-text-faint)] tabular-nums">
         · {formatElapsed(elapsed)}

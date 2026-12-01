@@ -77,6 +77,139 @@ pub struct GitStatusInfo {
     pub changes: Vec<GitChange>,
 }
 
+/// Where a pull request stands with its reviewers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum ReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+    None,
+}
+
+/// How a pull request's checks are doing: all passed, one failed, some still going, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum CheckState {
+    Passing,
+    Failing,
+    Pending,
+    None,
+}
+
+/// Whether a pull request can merge as it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum MergeState {
+    Mergeable,
+    Conflicting,
+    Unknown,
+}
+
+/// An open pull request as a list shows it, from the GitHub CLI signed in as the person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct PullRequestSummary {
+    pub number: u32,
+    pub title: String,
+    pub url: String,
+    /// Who opened it, by login.
+    pub author: String,
+    /// The branch it merges into, and the one it comes from.
+    pub base: String,
+    pub head: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub changed_files: u32,
+    pub draft: bool,
+    /// When it last changed, in Unix seconds.
+    pub updated_at: u32,
+    pub review: ReviewDecision,
+    pub checks: CheckState,
+    pub merge: MergeState,
+    /// A review of it was asked of the person and is still due.
+    pub review_requested: bool,
+    /// The person opened it.
+    pub mine: bool,
+    /// A ticket its branch or title names (`BKR-118`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ticket: Option<String>,
+}
+
+/// What a remark on a pull request is: a comment, or a review and its verdict (`reviewed`: one
+/// that only commented).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum PullCommentKind {
+    Comment,
+    Approved,
+    ChangesRequested,
+    Reviewed,
+}
+
+/// A remark on a pull request: in its conversation, as a review, or on a line of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct PullRequestComment {
+    pub author: String,
+    pub body: String,
+    /// When it was made, in Unix seconds.
+    pub created_at: u32,
+    pub kind: PullCommentKind,
+    /// The file it is on, for a note on a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub path: Option<String>,
+}
+
+/// A pull request in full: its summary, its description (markdown) and its remarks, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct PullRequestDetail {
+    pub summary: PullRequestSummary,
+    pub body: String,
+    pub comments: Vec<PullRequestComment>,
+}
+
 /// A selectable model in the composer's picker. `value` is the launch id/alias the daemon passes for
 /// this provider (`None` = the provider's own default); `effort` marks models that accept a
 /// reasoning-effort level; `context_limit` sizes the "context filling up" meter. The provider owns
@@ -117,6 +250,32 @@ pub struct ProviderModels {
     pub effort_labels: HashMap<String, String>,
     /// The effort the provider uses when none is set explicitly.
     pub default_effort: String,
+    /// Whether a chat moved to another of the workspace's accounts for this provider takes its
+    /// conversation along. When it doesn't, the chat starts a new one there.
+    #[serde(default)]
+    pub carries_conversation: bool,
+    /// What last listed these models, e.g. `Claude Code 2.1.310`: the agent installed on the
+    /// computer, asked with `RefreshModels`. Absent while the list is Soromi's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub listed_by: Option<String>,
+    /// When the agent listed them, in Unix seconds. Absent while the list is Soromi's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub refreshed_at: Option<u32>,
+}
+
+/// An agent that could not say which models it offers when asked (`RefreshModels`): it keeps the
+/// list it had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct ModelsRefreshFailure {
+    pub provider: String,
+    pub message: String,
 }
 
 /// Whether a skill is a slash command or an agent skill.
@@ -326,10 +485,16 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub effort: Option<String>,
-    /// A user-set tab name. Absent means the tab shows its account (auto-indexed on collision).
+    /// A user-set tab name. Absent means the tab shows its `topic`, or else its account
+    /// (auto-indexed on collision).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub title: Option<String>,
+    /// What its conversation is about, for a tab with no `title` of its own: the name the
+    /// conversation was given, or else the start of its first prompt. Absent until it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub topic: Option<String>,
     /// Sub-agents the agent spawned this turn (Claude `Task` calls), each with its live status.
     /// Kept for the turn (finished ones stay, marked `done`), cleared on the next user prompt.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -364,8 +529,8 @@ pub struct SessionSummary {
     )]
     pub queue_paused: bool,
     /// When its status last changed (a turn started or ended, a request came up), in Unix
-    /// seconds: how long ago it was last at work. Absent until it first changes after the daemon
-    /// starts.
+    /// seconds: how long ago it was last at work. A tab restored when the daemon starts takes it
+    /// from when its conversation was last written; absent for one that has none yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub updated: Option<u32>,
@@ -442,6 +607,11 @@ pub struct WorkspaceSummary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<ShellSummary>>", optional))]
     pub shells: Vec<ShellSummary>,
+    /// The workspace's Browser tabs, oldest first. Absent when there are none, and from a daemon
+    /// older than the list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<BrowserTab>>", optional))]
+    pub browser_tabs: Vec<BrowserTab>,
     /// Its banners are silenced (`MuteWorkspace`). Absent when they are not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
@@ -450,6 +620,12 @@ pub struct WorkspaceSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub instructions: Option<String>,
+    /// The workspace's color, as `#rrggbb`: its tile in the rail, its chip where sessions of
+    /// several workspaces are listed. Absent when none was chosen; a viewport then picks one from
+    /// the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub color: Option<String>,
 }
 
 /// A paired remote device (a phone). `pairingCode` holds this device's relay, room, and end-to-end
@@ -603,6 +779,136 @@ pub struct RemoteDefaults {
     pub access_key: String,
 }
 
+/// A Chromium-based browser installed on the computer, which the Browser tab can run pages in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct BrowserInstall {
+    /// What it is called ("Google Chrome").
+    pub name: String,
+    /// Its executable.
+    pub path: String,
+    /// The version it says it is, when it answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub version: Option<String>,
+}
+
+/// Where the Browser tab stands on this computer: whether it is on, the Chromium-based browsers
+/// it could use, and the one it does (`None` while none is installed, when it cannot be on).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct BrowserStatus {
+    pub enabled: bool,
+    pub installed: Vec<BrowserInstall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub path: Option<String>,
+}
+
+/// A page open in a workspace's Browser tab. Every viewport shows the same list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct BrowserTab {
+    /// `browser:<uuid>`, minted by the viewport that opened it.
+    pub id: String,
+    pub url: String,
+    /// The page's title; empty until it has one.
+    pub title: String,
+    /// The paired device that opened it; absent for the app on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub opened_by: Option<String>,
+}
+
+/// Moving a Browser tab's page along its history, or reloading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum BrowserAction {
+    Back,
+    Forward,
+    Reload,
+    Stop,
+}
+
+/// What a viewport watching a page's stream does to it. Positions are in the page's own pixels,
+/// from its top left, as `BrowserFrame` says how large it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum BrowserInput {
+    /// A click, as a tap on a phone is.
+    Tap { x: i32, y: i32 },
+    /// The pointer pressed, moved or let go, for what a tap cannot do (a slider, a drag).
+    Pointer {
+        action: PointerAction,
+        x: i32,
+        y: i32,
+    },
+    /// Scrolling over a point, by this much.
+    Wheel { x: i32, y: i32, dx: i32, dy: i32 },
+    /// A key that types nothing by itself: `Enter`, `Backspace`, `Tab`, `Escape`, an arrow.
+    Key { key: String },
+    /// Text typed into whatever has the focus.
+    Text { text: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum PointerAction {
+    Down,
+    Move,
+    Up,
+}
+
+/// A port something on the computer is listening on, which a Browser tab can open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct LocalPort {
+    pub port: u16,
+    /// The program listening on it, when the computer says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub process: Option<String>,
+}
+
 /// Which side has to update when a client and the daemon speak incompatible protocol versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -724,6 +1030,11 @@ pub enum ClientMessage {
         session: String,
         id: String,
         allow: bool,
+        /// For an MCP server's request (`ToolApproval::form`): what was filled in, by field name,
+        /// as text. Fields left out take their defaults.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        values: Option<std::collections::BTreeMap<String, String>>,
     },
     /// Change a chat session's permission mode (the composer dropdown). Applied live and persisted.
     ChatPermissionMode {
@@ -775,16 +1086,30 @@ pub enum ClientMessage {
         session: String,
         mode: SessionMode,
     },
-    /// Changes a tab's agent (e.g. Claude -> Codex). The daemon rebinds the tab to the new agent's
-    /// account and restarts its backend. Providers don't share a transcript, so the conversation
-    /// starts fresh under the new agent. `account` binds the agent the first time it's used in the
-    /// workspace (like `OpenSession`); optional when already bound.
+    /// Changes a tab's agent (e.g. Claude -> Codex) or its account. The daemon rebinds the tab and
+    /// restarts its backend. Providers don't share a transcript, so under another agent the
+    /// conversation starts fresh; under another account of the same agent it carries on where the
+    /// provider can take it along (`ProviderModels::carries_conversation`). `account` binds the
+    /// agent the first time it's used in the workspace (like `OpenSession`); optional when already
+    /// bound.
     SetSessionAgent {
         session: String,
         agent: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         account: Option<String>,
+    },
+    /// Hands a chat's conversation over to another of the workspace's accounts for the same agent:
+    /// everything said so far is copied into that account, replacing any copy it has (the
+    /// conversation goes on where it was last handed), and the conversation goes on there. With
+    /// `keep`, this chat stays as it is and the copy opens as a chat of its own, reused when handed
+    /// over again (replied with `SessionOpened`); otherwise this chat itself moves. What cannot be
+    /// handed over is answered with `Error`. Gated by control.
+    HandOverSession {
+        session: String,
+        account: String,
+        #[serde(default)]
+        keep: bool,
     },
     /// Renames a tab. An empty `title` clears the custom name (back to the account label).
     RenameSession {
@@ -898,12 +1223,49 @@ pub enum ClientMessage {
         path: String,
         staged: bool,
     },
+    /// The open pull requests of the repository at `folder` that concern the person: the ones they
+    /// opened, and the ones they were asked to review (from the GitHub CLI, signed in as them).
+    /// `fresh` asks GitHub again rather than taking the last answer, kept for a minute. Replied
+    /// with `PullRequests`.
+    PullRequests {
+        workspace: String,
+        #[serde(default)]
+        folder: String,
+        #[serde(default)]
+        fresh: bool,
+    },
+    /// One pull request of the repository at `folder` in full, by number: any of them, listed or
+    /// not. Replied with `PullRequest`.
+    PullRequest {
+        workspace: String,
+        #[serde(default)]
+        folder: String,
+        number: u32,
+    },
+    /// A picture the viewport cannot fetch itself: an attachment on GitHub
+    /// (`github.com/user-attachments/…`, `…githubusercontent.com`), which only serves to a
+    /// signed-in request; the daemon asks with the GitHub CLI's token. Replied with `Image`.
+    FetchImage {
+        url: String,
+    },
     ListSkills {
         session: String,
+    },
+    /// Moves one of a session's commands or skills, as `SkillList` names it, to the computer's
+    /// Trash: a command's file, a skill's folder. Replied with the session's new `SkillList`.
+    TrashSkill {
+        session: String,
+        name: String,
+        kind: SkillKind,
+        scope: SkillScope,
     },
     /// Request the per-provider model catalogs (the composer's model picker). Replied with
     /// `ModelCatalog`. The GUI sends this once on connect.
     ListModels,
+    /// Asks each agent installed on the computer which models it offers now, so a model released
+    /// since Soromi's own list was written shows up. Every viewport gets the new `ModelCatalog`;
+    /// the one that asked also gets `ModelsRefreshed`.
+    RefreshModels,
     ListAccounts,
     SaveAccount {
         profile: AccountProfile,
@@ -918,6 +1280,109 @@ pub enum ClientMessage {
         workspace: String,
     },
     CheckProvider {
+        provider: String,
+        config_dir: String,
+    },
+    /// Opens a page in a workspace's Browser tabs, which every viewport then shows. The client
+    /// mints `tab` as `browser:<uuid>`; asked again for a tab it already has, it does nothing. A
+    /// bare address is completed (`3000` is `http://localhost:3000`). Nothing runs until a viewport
+    /// watches it (`BrowserWatch`). Refused with `BrowserFailed` while the Browser tab is off.
+    BrowserOpen {
+        workspace: String,
+        tab: String,
+        url: String,
+    },
+    /// Closes a Browser tab, for every viewport.
+    BrowserClose {
+        tab: String,
+    },
+    /// Sends a Browser tab to an address. Driving it needs control, as typing in a terminal does.
+    BrowserNavigate {
+        tab: String,
+        url: String,
+    },
+    /// Moves a Browser tab along its history, or reloads it.
+    BrowserGo {
+        tab: String,
+        action: BrowserAction,
+    },
+    /// Watches a Browser tab's page as a stream, at this size (the page lays itself out for it),
+    /// starting the page if it is not running. Answered with `BrowserState` and `BrowserFrame`s,
+    /// each to be acknowledged (`BrowserFrameAck`). Sent again, it only changes the size; the last
+    /// viewport to ask sets it. `scale` is the screen's pixels per page pixel, in hundredths.
+    BrowserWatch {
+        tab: String,
+        width: u32,
+        height: u32,
+        scale: u32,
+        /// Lays the page out as a phone's browser would.
+        mobile: bool,
+    },
+    /// Stops watching a Browser tab. The page keeps running for a while, in case of a return.
+    BrowserUnwatch {
+        tab: String,
+    },
+    /// A frame was drawn. The next is only sent once the ones before it are, so a slow link gets
+    /// fewer frames rather than older ones.
+    BrowserFrameAck {
+        tab: String,
+        seq: u32,
+    },
+    /// Clicks, scrolls and types into a Browser tab's page. Driving it needs control.
+    BrowserInput {
+        tab: String,
+        input: BrowserInput,
+    },
+    /// Where a Browser tab has gone in a view of the viewport's own (the desktop app shows pages
+    /// itself, rather than watching a stream): the list every viewport shows follows it, and a page
+    /// started later starts there. A page already running stays where it is: two views of a site
+    /// that sends each somewhere else (signed in here, not there) would otherwise chase each other.
+    BrowserReport {
+        tab: String,
+        url: String,
+        title: String,
+    },
+    /// The ports something on this computer is listening on, for a Browser tab to open. Answered
+    /// with `LocalPorts`.
+    ListPorts,
+    /// Where the Browser tab stands: answered with `Browser`, the installed browsers looked for
+    /// again first.
+    GetBrowser,
+    /// Turns the Browser tab on or off, and picks the browser it uses (`path`, one of those
+    /// installed; `None` keeps the one picked). From the computer's own app only: it is a setting
+    /// of the computer's. Answered with `Browser`.
+    SetBrowser {
+        enabled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        path: Option<String>,
+    },
+    /// The message a review session opens with (Settings › Code review). Replied with
+    /// `ReviewTemplate`.
+    GetReviewTemplate,
+    /// Sets that message, with the pull request's fields as `{number}`, `{repo}`, `{title}`,
+    /// `{head}`, `{base}`, `{author}`, `{url}`; blank goes back to Soromi's own. The computer's own
+    /// app only. Replied with `ReviewTemplate`.
+    SetReviewTemplate {
+        template: String,
+    },
+    /// Signs an account's agent in, that agent's own way (its CLI's sign-in command, run by the
+    /// daemon for the account's config dir). Answered, to every viewport, with `SignIn` as it goes.
+    /// From the computer, the agent may open its browser and finish by itself; from a device, it
+    /// opens nothing here and gives a link that works wherever the person is. One per login at a
+    /// time: starting it again starts it over.
+    StartSignIn {
+        provider: String,
+        config_dir: String,
+    },
+    /// The code a sign-in's page showed, typed back (`SignInStep::Open` with `paste`).
+    SignInCode {
+        provider: String,
+        config_dir: String,
+        code: String,
+    },
+    /// Stops a sign-in that has not finished.
+    CancelSignIn {
         provider: String,
         config_dir: String,
     },
@@ -942,6 +1407,12 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         instructions: Option<String>,
+        /// The workspace's color, as `#rrggbb`; empty takes it away (a viewport then picks one
+        /// from the name). Absent keeps the current one, so a client that knows nothing of colors
+        /// leaves it be.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        color: Option<String>,
     },
     /// Re-run the update check now (the "Check for updates" menu item).
     CheckUpdate,
@@ -981,6 +1452,13 @@ pub enum ClientMessage {
     /// (`RegisterPush`). A client that never says is taken to be on screen.
     SetFocused {
         focused: bool,
+        /// From the desktop: whether someone is using this computer at all, in any app (it had
+        /// input in the last few minutes, and its screen is neither locked nor asleep). While they
+        /// are, the computer shows its banners and a phone that is put away is not pushed them.
+        /// Absent from a device, and from a computer that cannot tell: nobody is taken to be here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        here: Option<bool>,
     },
     /// This viewport shows notifications itself, so the daemon sends them here as `Notify`
     /// messages. From the Electron shell (native banners with the app identity) that is instead of
@@ -1173,13 +1651,64 @@ pub enum ServerMessage {
         patch: String,
         truncated: bool,
     },
+    /// The pull requests of a repository (reply to `PullRequests`). `repo` is its `owner/name` and
+    /// `viewer` who the GitHub CLI is signed in as. `error` says, in words for the person, why
+    /// there are none to show: no CLI, not signed in, not a GitHub repository.
+    PullRequests {
+        workspace: String,
+        #[serde(default)]
+        folder: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        repo: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        viewer: Option<String>,
+        #[serde(default)]
+        pulls: Vec<PullRequestSummary>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        error: Option<String>,
+    },
+    /// One pull request in full (reply to `PullRequest`), or why it could not be fetched.
+    PullRequest {
+        workspace: String,
+        #[serde(default)]
+        folder: String,
+        number: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        detail: Option<PullRequestDetail>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        error: Option<String>,
+    },
+    /// A picture fetched for a viewport (reply to `FetchImage`): its bytes in base64 and their
+    /// media type, or why not.
+    Image {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        media_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        data: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        error: Option<String>,
+    },
     SkillList {
         session: String,
         skills: Vec<Skill>,
     },
-    /// The model-picker catalogs, keyed by provider (reply to `ListModels`).
+    /// The model-picker catalogs, keyed by provider (reply to `ListModels`, and to every viewport
+    /// when they change).
     ModelCatalog {
         catalog: HashMap<String, ProviderModels>,
+    },
+    /// `RefreshModels` is done: the agents that could not say, if any.
+    ModelsRefreshed {
+        failed: Vec<ModelsRefreshFailure>,
     },
     KeepAwake {
         active: bool,
@@ -1196,6 +1725,53 @@ pub enum ServerMessage {
         provider: String,
         config_dir: String,
         logged_in: bool,
+    },
+    /// Where the Browser tab stands on this computer: in answer to `GetBrowser`, and to every
+    /// viewport when it changes.
+    Browser {
+        status: BrowserStatus,
+    },
+    /// The message a review session opens with, as the person wrote it (reply to
+    /// `GetReviewTemplate` / `SetReviewTemplate`); absent for Soromi's own.
+    ReviewTemplate {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        template: Option<String>,
+    },
+    /// A frame of a watched Browser tab, as a base64 JPEG of the page at `width` x `height` of its
+    /// own pixels. Newest only: a viewport behind on acknowledging them misses some.
+    BrowserFrame {
+        tab: String,
+        seq: u32,
+        data: String,
+        width: u32,
+        height: u32,
+    },
+    /// Where a watched Browser tab's page is, sent as it changes.
+    BrowserState {
+        tab: String,
+        url: String,
+        title: String,
+        loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    /// A Browser tab could not do what was asked (the feature is off, its browser would not start,
+    /// the page crashed). A viewport still watching it asks again with `BrowserWatch`.
+    BrowserFailed {
+        tab: String,
+        message: String,
+    },
+    /// The ports something on this computer is listening on (`ListPorts`).
+    LocalPorts {
+        ports: Vec<LocalPort>,
+    },
+    /// How a sign-in (`StartSignIn`) is going. Sent to every viewport that has listed the accounts
+    /// or started one, and again to one that lists them, for each still running.
+    SignIn {
+        provider: String,
+        config_dir: String,
+        step: crate::account::SignInStep,
     },
     /// A newer release exists. `url` opens the release page; `notes` is the changelog body.
     UpdateAvailable {
@@ -1347,6 +1923,96 @@ pub struct ToolApproval {
     pub body: Option<String>,
     #[serde(default)]
     pub kind: ToolKind,
+    /// Set when it is an MCP server asking for input (an elicitation) rather than a tool asking to
+    /// run: `name` is then the server and `body` what it asks. Allowing it accepts, with the values
+    /// sent in `ChatApprovalResponse`; denying it declines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub form: Option<ApprovalForm>,
+}
+
+/// What an MCP server asks for: fields to fill in, or a page to open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct ApprovalForm {
+    /// The server asking, by the name it is configured under.
+    pub server: String,
+    /// What it asks, in its own words.
+    pub message: String,
+    /// A page to open and finish there, in place of fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<String>,
+    /// What to fill in, in the order the server gave; none for a plain yes or no.
+    #[serde(default)]
+    pub fields: Vec<FormField>,
+}
+
+/// One thing an MCP server asks to be filled in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct FormField {
+    /// The key its value is sent back under.
+    pub name: String,
+    /// What it is called, if the server said; else its `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub description: Option<String>,
+    pub kind: FormFieldKind,
+    #[serde(default)]
+    pub required: bool,
+    /// Its value to start with, as text (`"true"` for a box that starts checked).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub default: Option<String>,
+    /// For a `choice`: what can be picked.
+    #[serde(default)]
+    pub choices: Vec<FormChoice>,
+}
+
+/// How a form field is filled in. Every value travels as text; the daemon turns it back into the
+/// type the server asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum FormFieldKind {
+    Text,
+    Number,
+    Integer,
+    /// A box to check: `"true"` or `"false"`.
+    Boolean,
+    /// One of `choices`.
+    Choice,
+}
+
+/// One of a choice field's options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct FormChoice {
+    pub value: String,
+    pub label: String,
 }
 
 /// A file pasted or attached to a chat turn: base64 `data` plus its MIME type. Images and PDFs go to

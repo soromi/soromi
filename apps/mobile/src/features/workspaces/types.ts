@@ -1,3 +1,4 @@
+import type { SignInStep } from '@soromi/protocol'
 import type { ReactNode } from 'react'
 
 //Type
@@ -91,6 +92,29 @@ export type AgentAccountsProps = {
   onRemove: (agent: string, account: string) => void
 }
 
+export type NewAccountProps = {
+  visible: boolean
+  /** The agent it is for: the login it is made with. */
+  agent: string
+  /** Made, under this name. */
+  onCreated: (account: string) => void
+  onClose: () => void
+}
+
+/** Where a new account signs in: a folder of its own, or one the agent already uses. */
+export type AccountFolder = 'new' | 'existing'
+
+export type SignInProps = {
+  visible: boolean
+  agent: string
+  account: string
+  /** The folder the account keeps the agent's login in. */
+  configDir: string
+  /** How its sign-in is going, while one is. */
+  step: SignInStep | undefined
+  onClose: () => void
+}
+
 export type AccountRowProps = {
   agent: string
   account: string
@@ -163,5 +187,56 @@ export type WorkspacesConfig = {
     removeHint: string
     confirm: { title: string; message: string; cancel: string; confirm: string }
     missing: string
+  }
+  /** Making an account on the computer, for one agent. */
+  newAccount: {
+    /** At the end of the accounts to pick from. */
+    action: string
+    /** The value that option stands for among the accounts. */
+    value: string
+    title: (agent: string) => string
+    name: string
+    namePlaceholder: string
+    folder: string
+    folders: Array<SegmentedOption & { id: AccountFolder }>
+    newHint: (path: string) => string
+    existingPlaceholder: string
+    existingHint: string
+    /** The name is an account's already: the agent's login is added to it. */
+    merges: (agent: string) => string
+    create: string
+    /** How long a sheet takes to leave: iOS shows no other over one still leaving. */
+    sheetDelayMs: number
+  }
+  /** Signing an account's agent in, from its row. */
+  signIn: {
+    /** Under the account's name. */
+    signedOut: string
+    signingIn: string
+    action: string
+    resume: string
+    title: (agent: string) => string
+    account: (account: string) => string
+    starting: (agent: string) => string
+    checking: string
+    /** The page shows a code to bring back. */
+    paste: (agent: string) => string
+    /** The page asks for this one-time code. */
+    enter: (agent: string) => string
+    /** The computer's browser opened on it, from a sign-in started there. */
+    opened: (agent: string) => string
+    /** The same, from a sign-in that can only be finished on the computer. */
+    startedThere: (agent: string) => string
+    restartHere: string
+    byItself: string
+    openPage: string
+    copy: string
+    copied: string
+    placeholder: string
+    send: string
+    done: string
+    retry: string
+    cancel: string
+    close: string
   }
 }

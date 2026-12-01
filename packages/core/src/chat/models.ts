@@ -23,6 +23,12 @@ export interface ProviderModels {
   effortLabels: Record<string, string>
   /** The effort the provider uses when none is set. */
   defaultEffort: string
+  /** Whether a chat moved to another of the workspace's accounts for it keeps its conversation. */
+  carriesConversation: boolean
+  /** What last listed these models (`Claude Code 2.1.310`); absent while they are Soromi's own. */
+  listedBy?: string
+  /** When the agent listed them, in Unix seconds. */
+  refreshedAt?: number
 }
 
 /** Every provider's models, by provider. The daemon owns the list; no model name lives in an app. */
@@ -50,6 +56,10 @@ export function normalizeModelCatalog(
       effortLevels: models.effortLevels,
       effortLabels,
       defaultEffort: models.defaultEffort,
+      // A daemon from before it said so carried none.
+      carriesConversation: models.carriesConversation ?? false,
+      listedBy: models.listedBy,
+      refreshedAt: models.refreshedAt,
     }
   }
   return catalog

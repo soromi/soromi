@@ -41,7 +41,9 @@ impl FileAccountManager {
 }
 
 fn safe_name(name: &str) -> anyhow::Result<&str> {
+    // Dots alone would name this folder or the one above it.
     let ok = !name.is_empty()
+        && !name.chars().all(|c| c == '.')
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
@@ -62,6 +64,8 @@ mod tests {
         assert!(safe_name("../evil").is_err());
         assert!(safe_name("a/b").is_err());
         assert!(safe_name("").is_err());
+        assert!(safe_name("..").is_err());
+        assert!(safe_name(".").is_err());
         assert_eq!(safe_name("work-1.2").unwrap(), "work-1.2");
     }
 

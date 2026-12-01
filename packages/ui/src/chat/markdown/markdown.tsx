@@ -4,6 +4,7 @@ import { Streamdown } from 'streamdown'
 
 //Components
 import { codeComponents } from './code-block'
+import { RemoteImage } from './images'
 
 //Utils
 import { cn } from '../../lib/utils'
@@ -39,7 +40,7 @@ export function Markdown({
       parseIncompleteMarkdown={incomplete}
       animated={{ animation: 'fadeIn', duration: 220, easing: 'ease-out', sep: 'word' }}
       isAnimating={animate}
-      components={codeComponents}
+      components={{ ...codeComponents, img: RemoteImage }}
       // A table is shown whole, as long as it is: the library would otherwise cap it and scroll it
       // inside the message. Its full-screen view is there for one too wide or long to read in place.
       tableMaxHeight="none"

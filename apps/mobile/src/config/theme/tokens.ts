@@ -16,6 +16,7 @@ export const primitives = {
       500: '#6e6e6e',
       700: '#2a2a2a',
       800: '#1f1f1f',
+      850: '#161617',
       900: '#121213',
       950: '#09090a',
     },
@@ -185,6 +186,8 @@ type ThemeColors = {
     action: string
     /** Another device is in control. */
     warn: string
+    /** The tab over the message box: between the page and the box it comes out of. */
+    tray: string
     /** Nothing of its own: whatever is behind shows through. */
     clear: string
     /** Over the screen, behind a sheet. */
@@ -235,6 +238,7 @@ const darkColors: ThemeColors = {
     active: dark.grey[700],
     action: dark.green[500],
     warn: dark.amber[500],
+    tray: dark.grey[850],
     clear: dark.transparent,
     scrim: dark.scrim,
   },
@@ -281,6 +285,7 @@ const lightColors: ThemeColors = {
     active: light.grey[200],
     action: light.green[600],
     warn: light.amber[500],
+    tray: light.grey[50],
     clear: light.transparent,
     scrim: light.scrim,
   },

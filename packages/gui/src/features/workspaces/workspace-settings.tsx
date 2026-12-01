@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 //Packages
-import { useClientStore, useTransport } from '@soromi/client'
+import { useClientStore, useTransport, workspaceInitials } from '@soromi/client'
 import {
+  cn,
   ConfirmDialog,
+  DotField,
   Input,
+  PREVIEW_FIELD,
   Select,
   SelectContent,
   SelectItem,
@@ -13,14 +16,19 @@ import {
   SelectValue,
   Switch,
   Textarea,
-  cn,
 } from '@soromi/ui'
 
 //Store
 import { useAppStore } from '@/stores/app-store'
 
 //Utils
-import { basename, deriveRootAndFolders } from '@soromi/client'
+import {
+  WORKSPACE_COLORS,
+  basename,
+  tint,
+  updateSpaceMessage,
+  workspaceColor,
+} from '@soromi/client'
 import { pickFolder } from '@/lib/host'
 
 //Constants
@@ -29,10 +37,7 @@ import { PROVIDERS } from '@/config/providers'
 //Components
 import { OverlayShell } from '@/shared/overlay-shell'
 import { ProviderIcon } from '@/shared/provider-icon'
-import { FolderIcon, InstructionsIcon, UsersIcon, WarningIcon } from './settings-icons'
-
-//Types
-import type { AgentAccount } from '@soromi/protocol'
+import { FolderIcon, InstructionsIcon, PaletteIcon, UsersIcon, WarningIcon } from './settings-icons'
 
 /** A section title (small uppercase label). */
 const H2 =
@@ -57,6 +62,7 @@ const HELP = 'mt-[11px] mb-0 text-[12.5px] text-[var(--soromi-text-faint)] leadi
 const NAV = [
   { id: 'folders', label: 'Folders', icon: <FolderIcon /> },
   { id: 'agents', label: 'Agent accounts', icon: <UsersIcon /> },
+  { id: 'color', label: 'Color', icon: <PaletteIcon /> },
   { id: 'instructions', label: 'Instructions', icon: <InstructionsIcon /> },
   { id: 'danger', label: 'Danger zone', icon: <WarningIcon />, danger: true },
 ]
@@ -73,6 +79,7 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
     })),
   )
   const popOverlay = useAppStore((s) => s.popOverlay)
+  const workspaceNames = useClientStore((s) => s.workspaces).map((w) => w.name)
 
   const notificationsOn = !(muted[workspace] ?? false)
   const setNotifications = (on: boolean) => {
@@ -110,6 +117,10 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
   const [name, setName] = useState(workspace)
   const [instructions, setInstructions] = useState(summary?.instructions ?? '')
   const [folderPaths, setFolderPaths] = useState<string[]>(initialFolders)
+  // The color chosen for it ('' for none); what it shows falls back to one picked from its name.
+  const [color, setColor] = useState(summary?.color ?? '')
+  const shownColor = workspaceColor(workspace, color)
+  const customColor = !WORKSPACE_COLORS.some((preset) => preset.hex === shownColor)
 
   // Prepare each agent's row (label, its accounts, the ones it could add) once, so the JSX only
   // renders.
@@ -157,10 +168,12 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
     (agent) => (bindings[agent] ?? ['personal']).join('\n') !== boundAccounts(agent).join('\n'),
   )
   const instructionsChanged = instructions.trim() !== (summary?.instructions ?? '').trim()
+  const colorChanged = color !== (summary?.color ?? '')
   const foldersChanged =
     folderPaths.length !== initialFolders.length ||
     folderPaths.some((path) => !initialFolders.includes(path))
-  const changed = nameChanged || accountsChanged || instructionsChanged || foldersChanged
+  const changed =
+    nameChanged || accountsChanged || instructionsChanged || foldersChanged || colorChanged
 
   const addFolder = async () => {
     const picked = await pickFolder('Add a work folder')
@@ -174,25 +187,20 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
     setBindings(Object.fromEntries(agents.map((agent) => [agent, boundAccounts(agent)])))
     setInstructions(summary?.instructions ?? '')
     setFolderPaths(initialFolders)
+    setColor(summary?.color ?? '')
   }
   const save = () => {
-    // Only persist real bindings: an agent whose selected account actually configures that provider.
-    // The rows default every unconfigured provider to "personal"; without this filter, saving any
-    // change (a folder, the name) would bind every provider to a phantom account it can't run under.
-    const next: AgentAccount[] = agents
-      .flatMap((agent) => (bindings[agent] ?? ['personal']).map((id) => ({ id, agent })))
-      .filter((b) => accounts.find((a) => a.name === b.id)?.providers?.[b.agent] != null)
-    const { root, folders } = deriveRootAndFolders(folderPaths)
-
-    transport.send({
-      type: 'update-space',
-      workspace,
-      name: nameChanged ? name.trim() : undefined,
-      accounts: next,
-      folders,
-      root,
-      instructions: instructions.trim() || undefined,
-    })
+    if (!summary) return
+    const edit = {
+      name,
+      folders: folderPaths,
+      bindings: Object.fromEntries(
+        agents.map((agent) => [agent, bindings[agent] ?? boundAccounts(agent)]),
+      ),
+      instructions,
+      color,
+    }
+    transport.send(updateSpaceMessage(summary, edit, accounts))
   }
 
   const [removeOpen, setRemoveOpen] = useState(false)
@@ -271,11 +279,14 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
 
         <div
           ref={contentRef}
-          className="mr-2 mb-2 flex-1 overflow-y-auto rounded-[12px] border border-[var(--soromi-border-subtle)] bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-panel)]"
+          className="mr-2 mb-2 flex-1 overflow-y-auto rounded-[12px] border border-[var(--soromi-border-panel)] bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-panel)]"
         >
           <div className="mx-auto max-w-[720px] px-7 pt-10 pb-14">
             <header className="flex items-center gap-3.5">
-              <span className="flex h-[46px] w-[46px] flex-none items-center justify-center rounded-xl bg-[var(--soromi-accent)] font-bold text-[var(--soromi-accent-on)] text-base">
+              <span
+                className="flex h-[46px] w-[46px] flex-none items-center justify-center rounded-xl font-bold text-base"
+                style={{ background: tint(shownColor, 22), color: shownColor }}
+              >
                 {workspace.charAt(0).toUpperCase()}
               </span>
               <div>
@@ -422,6 +433,85 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
               </p>
             </section>
 
+            <section data-sec="color">
+              <div className={SECTION_HEAD}>
+                <h2 className={H2}>Color</h2>
+              </div>
+              <div className={CARD}>
+                {/* The color as the app wears it: the tile, and a new chat's field of dots. */}
+                <div
+                  aria-hidden="true"
+                  className="relative h-[150px] border-[var(--soromi-border-subtle)] border-b bg-[var(--soromi-bg-inset)]"
+                >
+                  <div className="absolute inset-0">
+                    <DotField color={shownColor} {...PREVIEW_FIELD} />
+                  </div>
+                  <span
+                    className="absolute top-[18px] left-[18px] flex h-[34px] w-[34px] items-center justify-center rounded-[10px] font-semibold text-[13px]"
+                    style={{ background: tint(shownColor, 26), color: shownColor }}
+                  >
+                    {workspaceInitials(workspace, workspaceNames)}
+                  </span>
+                  <div className="-translate-x-1/2 absolute bottom-4 left-1/2 box-border flex h-[34px] w-[min(420px,70%)] items-center justify-between rounded-[9px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-terminal)] pr-1.5 pl-3">
+                    <span className="text-[12px] text-[var(--soromi-text-ghost)]">
+                      Message the agent…
+                    </span>
+                    <span className="h-[22px] w-[22px] rounded-[6px] bg-[var(--soromi-accent)]" />
+                  </div>
+                </div>
+                <div className={FOLDER_ROW}>
+                  <div className="flex min-w-0 flex-col gap-[3px]">
+                    <span>Workspace color</span>
+                    <span className={FOLDER_PATH}>
+                      Shows on its tile in the rail and on its sessions in Needs you.
+                    </span>
+                  </div>
+                  <div className="flex flex-none items-center gap-2.5">
+                    {WORKSPACE_COLORS.map(({ hex, label }) => {
+                      const on = shownColor === hex
+                      return (
+                        <button
+                          type="button"
+                          aria-pressed={on}
+                          key={hex}
+                          title={label}
+                          aria-label={label}
+                          onClick={() => setColor(hex)}
+                          className="flex h-[26px] w-[26px] cursor-pointer appearance-none items-center justify-center rounded-[8px] border-none p-0 transition-transform hover:scale-[1.08]"
+                          style={{ background: hex, boxShadow: on ? colorRing(hex) : undefined }}
+                        >
+                          {on && <CheckGlyph />}
+                        </button>
+                      )
+                    })}
+                    {/* Any other color, behind the system's picker: the swatch shows it once chosen. */}
+                    <span
+                      title="Custom color"
+                      className="relative flex h-[26px] w-[26px] flex-none items-center justify-center rounded-[8px]"
+                      style={{
+                        background: customColor
+                          ? shownColor
+                          : 'conic-gradient(#e08585,#e0b341,#3ecf8e,#4fd1d9,#6b93d6,#a78bfa,#e08585)',
+                        boxShadow: customColor ? colorRing(shownColor) : undefined,
+                      }}
+                    >
+                      {customColor ? <CheckGlyph /> : <PlusGlyph />}
+                      <label htmlFor="ws-custom-color" className="sr-only">
+                        Custom color
+                      </label>
+                      <input
+                        id="ws-custom-color"
+                        type="color"
+                        value={shownColor}
+                        onChange={(event) => setColor(event.target.value)}
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      />
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
             <section data-sec="instructions">
               <div className={SECTION_HEAD}>
                 <h2 className={H2}>Instructions</h2>
@@ -541,5 +631,47 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
         Remove "{workspace}"? This stops its agents.
       </ConfirmDialog>
     </OverlayShell>
+  )
+}
+
+/** The ring around the chosen color swatch: a gap, then the color itself. */
+function colorRing(hex: string): string {
+  return `0 0 0 2px var(--soromi-bg-terminal), 0 0 0 4px ${hex}`
+}
+
+/** The tick on the chosen swatch, in ink dark enough for any of the colors. */
+function CheckGlyph() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="rgba(0,0,0,0.72)"
+      strokeWidth="2.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 10l4 4 8-9" />
+    </svg>
+  )
+}
+
+/** The `+` on the custom swatch while no custom color is chosen. */
+function PlusGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="rgba(0,0,0,0.72)"
+      strokeWidth="2.6"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M12 5v14M5 12h14" />
+    </svg>
   )
 }

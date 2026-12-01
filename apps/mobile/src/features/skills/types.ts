@@ -21,4 +21,14 @@ export type SkillsConfig = {
   copy: {
     empty: string
   }
+  /** Moving one to the computer's Trash, after a long press. */
+  trash: {
+    hint: string
+    title: Record<Skill['kind'], string>
+    /** Who loses it, by where it is kept. */
+    reach: Record<Skill['scope'], string>
+    restore: string
+    cancel: string
+    confirm: string
+  }
 }
