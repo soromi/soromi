@@ -9,7 +9,7 @@ const GROUP_MIN = 3
 /** One rendered line of the conversation: a text bubble, a single tool card, or a folded tool group. */
 export type ChatRow =
   | { key: string; kind: 'user'; text: string; files: ChatFile[] }
-  | { key: string; kind: 'assistant' | 'thinking' | 'notice'; text: string }
+  | { key: string; kind: 'assistant' | 'thinking' | 'notice' | 'error'; text: string }
   | { key: string; kind: 'tool'; tool: ToolItem }
   | { key: string; kind: 'tool-group'; tools: ToolItem[] }
 

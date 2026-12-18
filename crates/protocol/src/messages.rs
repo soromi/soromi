@@ -2746,4 +2746,7 @@ pub enum ChatEvent {
     /// A system notice, not conversation (e.g. the turn was interrupted). Rendered as a centered
     /// marker, not a user/assistant message.
     Notice { text: String },
+    /// What stopped the agent's turn, in its own words (a usage limit, a request that failed):
+    /// shown as an error, not as something the agent said.
+    Error { text: String },
 }

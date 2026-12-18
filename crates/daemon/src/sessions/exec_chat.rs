@@ -425,4 +425,43 @@ sleep 0.2
             .unwrap();
         assert_eq!(idles, 1);
     }
+
+    #[tokio::test]
+    async fn a_turn_stopped_by_an_error_says_why_once() {
+        const FAILING: &str = r#"#!/bin/sh
+echo '{"type":"thread.started","thread_id":"t1"}'
+echo '{"type":"turn.started"}'
+echo '{"type":"error","message":"You have hit your usage limit."}'
+echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("codex");
+        std::fs::write(&program, FAILING).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let chat = ExecChatSession::spawn(
+            crate::providers::provider("codex").unwrap(),
+            &program.to_string_lossy(),
+            &dir.path().to_string_lossy(),
+            None,
+            Vec::new(),
+            None,
+            PermissionMode::Default,
+            None,
+            None,
+        )
+        .unwrap();
+        chat.send_turn("go on", &[]).await;
+
+        let errors: Vec<String> = chat
+            .chat_log()
+            .snapshot()
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::Error { text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(errors, ["You have hit your usage limit."]);
+        assert_eq!(chat.status(), Status::Idle);
+    }
 }

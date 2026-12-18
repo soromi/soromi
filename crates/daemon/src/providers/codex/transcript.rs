@@ -76,17 +76,45 @@ pub fn parse_line(line: &str) -> Vec<ChatEvent> {
     let Ok(value) = serde_json::from_str::<Value>(line) else {
         return Vec::new();
     };
-    if value.get("type").and_then(Value::as_str) != Some("response_item") {
-        return Vec::new();
-    }
     let Some(item) = value.get("payload") else {
         return Vec::new();
     };
-    match item.get("type").and_then(Value::as_str) {
-        Some("message") => message(item).into_iter().collect(),
-        Some("custom_tool_call" | "function_call" | "local_shell_call") => {
-            tool(item).into_iter().collect()
-        }
+    match (
+        value.get("type").and_then(Value::as_str),
+        item.get("type").and_then(Value::as_str),
+    ) {
+        (Some("response_item"), Some("message")) => message(item).into_iter().collect(),
+        (
+            Some("response_item"),
+            Some("custom_tool_call" | "function_call" | "local_shell_call"),
+        ) => tool(item).into_iter().collect(),
+        (Some("response_item"), Some("web_search_call")) => vec![ChatEvent::Tool {
+            id: item
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("search")
+                .to_string(),
+            name: "web search".to_string(),
+            path: None,
+            body: item
+                .get("action")
+                .and_then(|action| action.get("query"))
+                .or_else(|| item.get("query"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            tool_kind: ToolKind::Search,
+        }],
+        // A turn that ended on an error (a usage limit, a failed request) says what it was.
+        (Some("event_msg"), Some("task_complete")) => item
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| ChatEvent::Error {
+                text: text.trim().to_string(),
+            })
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -357,7 +385,9 @@ mod tests {
             r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"call_2","arguments":"{\"command\":[\"git\",\"status\"]}"}}"#.into(),
             r#"{"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"call_3","input":"*** Begin Patch\n*** Update File: plans/kerai.md\n@@\n-a\n+b\n*** End Patch"}}"#.into(),
             r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Three things to improve."}],"phase":"final"}}"#.into(),
+            r#"{"type":"response_item","payload":{"type":"web_search_call","id":"ws_1","action":{"type":"search","query":"slack socket mode"}}}"#.into(),
             r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#.into(),
+            r#"{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"You've hit your usage limit."}}}"#.into(),
             r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"do not update the plan"}]}}"#.into(),
         ]
         .join("\n")
@@ -400,6 +430,8 @@ mod tests {
                 "shell: git status",
                 "edit: plans/kerai.md",
                 "codex: Three things to improve.",
+                "web search: slack socket mode",
+                "Error { text: \"You've hit your usage limit.\" }",
                 "you: do not update the plan",
             ]
         );

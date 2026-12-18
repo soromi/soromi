@@ -73,9 +73,25 @@ pub fn frame_of(value: &Value) -> ChatFrame {
         Some("item.completed") => item_event(value.get("item"))
             .map(|event| ChatFrame::Events(vec![event]))
             .unwrap_or(ChatFrame::Ignore),
-        Some("turn.completed") => ChatFrame::Status(Status::Idle),
+        // A turn that failed (a usage limit, a request that failed) is said in an `error`, then
+        // ended by a `turn.failed` carrying the same message: the first is shown, the second only
+        // ends the turn, as `turn.completed` does.
+        Some("turn.completed" | "turn.failed") => ChatFrame::Status(Status::Idle),
+        Some("error") => error_text(value)
+            .map(|text| ChatFrame::Events(vec![ChatEvent::Error { text }]))
+            .unwrap_or(ChatFrame::Ignore),
         _ => ChatFrame::Ignore,
     }
+}
+
+/// The message of an `error` event.
+fn error_text(value: &Value) -> Option<String> {
+    value
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
 }
 
 /// The turn's context size from a `turn.completed` frame (input + cached tokens), for the meter.
@@ -113,6 +129,29 @@ fn item_event(item: Option<&Value>) -> Option<ChatEvent> {
             body: non_empty(item.get("command")),
             tool_kind: ToolKind::Run,
         }),
+        "web_search" => Some(ChatEvent::Tool {
+            id,
+            name: "web search".to_string(),
+            path: None,
+            body: non_empty(item.get("query")),
+            tool_kind: ToolKind::Search,
+        }),
+        "mcp_tool_call" => {
+            let part = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            Some(ChatEvent::Tool {
+                id,
+                name: [part("server"), part("tool")]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                path: None,
+                body: None,
+                tool_kind: ToolKind::Other,
+            })
+        }
+        // A problem Codex worked past (it says so, and goes on).
+        "error" => non_empty(item.get("message")).map(|text| ChatEvent::Error { text }),
         "file_change" | "patch" => Some(ChatEvent::Tool {
             id,
             name: "edit".to_string(),
@@ -206,5 +245,41 @@ mod tests {
         );
         assert!(bypass.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
         assert!(!bypass.iter().any(|arg| arg.starts_with("sandbox_mode")));
+    }
+
+    #[test]
+    fn what_ended_a_turn_and_searches_reach_the_chat() {
+        let events = |line: &str| match parse_chat_frame(line) {
+            ChatFrame::Events(events) => events,
+            _ => Vec::new(),
+        };
+        let limit = "You've hit your usage limit. Try again at 3:35 AM.";
+        assert_eq!(
+            events(&format!(r#"{{"type":"error","message":"{limit}"}}"#)),
+            [ChatEvent::Error { text: limit.into() }]
+        );
+        // The same message again, ending the turn: it ends it, and is not said twice.
+        assert!(matches!(
+            parse_chat_frame(&format!(
+                r#"{{"type":"turn.failed","error":{{"message":"{limit}"}}}}"#
+            )),
+            ChatFrame::Status(Status::Idle)
+        ));
+        assert!(events(r#"{"type":"error","message":"  "}"#).is_empty());
+
+        let search = events(
+            r#"{"type":"item.completed","item":{"id":"s1","type":"web_search","query":"slack socket mode"}}"#,
+        );
+        assert!(matches!(
+            &search[..],
+            [ChatEvent::Tool { name, body: Some(query), tool_kind: ToolKind::Search, .. }]
+                if name == "web search" && query == "slack socket mode"
+        ));
+        let mcp = events(
+            r#"{"type":"item.completed","item":{"id":"m1","type":"mcp_tool_call","server":"linear","tool":"list_issues","status":"completed"}}"#,
+        );
+        assert!(
+            matches!(&mcp[..], [ChatEvent::Tool { name, .. }] if name == "linear · list_issues")
+        );
     }
 }

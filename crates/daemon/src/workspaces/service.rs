@@ -1111,6 +1111,9 @@ impl WorkspaceService {
             instructions.as_deref(),
             &spec,
         );
+        // Viewports following it follow the backend that was torn down: they attach again, to the
+        // new one, or a chat they had open before stays empty and deaf to its history.
+        let _ = self.reset_tx.send(session_id.to_string());
         self.persist();
         self.emit_change();
     }
@@ -4275,6 +4278,96 @@ mod tests {
 
         drop(chat);
         restored.dispose();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("CODEX_HOME") };
+        crate::home::set_soromi_home(None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_codex_terminal_switched_to_chat_shows_what_was_said() {
+        use std::os::unix::fs::PermissionsExt;
+        const THREAD: &str = "01a289a2-478d-71e3-a309-993b885435f7";
+
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+        let codex_home = tempfile::tempdir().unwrap();
+        // SAFETY: serial test; nothing else reads the environment meanwhile.
+        unsafe { std::env::set_var("CODEX_HOME", codex_home.path()) };
+        let root = tempfile::tempdir().unwrap();
+        let root_path = root.path().to_string_lossy().into_owned();
+        let bin = tempfile::tempdir().unwrap();
+        let program = bin.path().join("codex");
+        std::fs::write(&program, "#!/bin/sh\nsleep 5\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let day = codex_home.path().join("sessions/2026/12/18");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(
+            day.join(format!("rollout-2026-12-18T22-50-43-{THREAD}.jsonl")),
+            [
+                format!(r#"{{"type":"session_meta","payload":{{"id":"{THREAD}","cwd":"{root_path}"}}}}"#),
+                r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"check the design"}]}}"#.to_string(),
+                r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}"#.to_string(),
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        let notifications = Arc::new(NotificationController::new(Arc::new(NoopNotifier)));
+        let keep_awake = Arc::new(KeepAwakeController::new(
+            Arc::new(NoopKeepAwake),
+            KeepAwakeMode::Off,
+        ));
+        let service = WorkspaceService::new(
+            notifications,
+            keep_awake,
+            Arc::new(NoopSoundPlayer),
+            Some(format!("{}:/usr/bin:/bin", bin.path().display())),
+        );
+        service
+            .create_space(CreateSpaceInput {
+                name: "w".into(),
+                root: root_path,
+                agent: "codex".into(),
+                account: "personal".into(),
+                folders: Some(vec![".".into()]),
+                accounts: None,
+                color: None,
+            })
+            .unwrap();
+        let tab = service
+            .open_session("w", "codex".into(), None, SessionMode::Terminal)
+            .unwrap()
+            .id;
+        service.set_resume_id(&tab, THREAD.into());
+        service.ensure_session(&tab);
+
+        let mut resets = service.subscribe_resets();
+        service.switch_mode(&tab, SessionMode::Chat);
+        // Whoever shows the tab is told to attach to the chat that took the terminal's place.
+        assert_eq!(resets.try_recv().ok().as_deref(), Some(tab.as_str()));
+        let chat = service.get_chat(&tab).expect("now a chat");
+        let mut said = Vec::new();
+        for _ in 0..100 {
+            said = chat
+                .chat_log()
+                .snapshot()
+                .into_iter()
+                .filter_map(|event| match event {
+                    soromi_protocol::ChatEvent::User { text, .. }
+                    | soromi_protocol::ChatEvent::Assistant { text } => Some(text),
+                    _ => None,
+                })
+                .collect();
+            if !said.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(said, ["check the design", "done"]);
+
+        drop(chat);
+        service.dispose();
         // SAFETY: as above.
         unsafe { std::env::remove_var("CODEX_HOME") };
         crate::home::set_soromi_home(None);

@@ -46,6 +46,15 @@ export const ChatRow = memo((props: RowProps) => {
       return <ToolGroup tools={row.tools} />
     case 'thinking':
       return <Reasoning text={row.text} />
+    case 'error':
+      // What stopped the agent's turn, set apart from what it said.
+      return (
+        <View style={styles.error}>
+          <Text selectable variant="bodySm" tone="danger">
+            {row.text}
+          </Text>
+        </View>
+      )
     case 'notice':
       return (
         <View style={styles.notice}>
@@ -78,5 +87,12 @@ const makeStyles = defineStyles((theme) => ({
     gap: theme.spacing.sm2,
   },
   marker: { flexShrink: 1, textAlign: 'center' },
+  error: {
+    borderWidth: theme.borderWidth.hairline,
+    borderColor: theme.text.danger,
+    borderRadius: theme.borderRadius.md,
+    paddingHorizontal: theme.spacing.sm2,
+    paddingVertical: theme.spacing.sm,
+  },
   rule: { width: 28, height: theme.borderWidth.hairline, backgroundColor: theme.border.default },
 }))
