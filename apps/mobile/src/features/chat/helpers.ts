@@ -1,4 +1,11 @@
-import { buildRows, formatElapsed, formatTokens } from '@soromi/core'
+import {
+  buildRows,
+  effortLabel,
+  formatElapsed,
+  formatTokens,
+  selectedEffort,
+  selectedModel,
+} from '@soromi/core'
 
 //Config
 import { routes } from '@/config/router'
@@ -11,7 +18,7 @@ import type { AgentOption, ChatRow, ModelOption, ProviderModels, ToolDiffLine } 
 import type { ChatEvent, ChatFile, FormField } from '@soromi/protocol'
 import type { Href } from 'expo-router'
 import type { Attachment } from '@/states/chat/chat.state.type'
-import type { AttachFit, AttachLimit, Clipped } from './types'
+import type { AttachFit, AttachLimit, Clipped, SplitModels } from './types'
 
 /**
  * The conversation as the rows to draw, newest first: the list is inverted, which keeps it pinned
@@ -24,6 +31,10 @@ export const toRows = (events: ChatEvent[] | undefined, streaming: string): Chat
 
   return rows.reverse()
 }
+
+/** The reply still streaming in as a row of its own, for where it is drawn apart from the list. */
+export const toStreamingRow = (streaming: string): ChatRow | null =>
+  streaming ? { key: 'streaming', kind: 'assistant', text: streaming } : null
 
 export const getRowKey = (row: ChatRow): string => row.key
 
@@ -101,7 +112,7 @@ export const fitAttachments = (
 }
 
 /** A model as a picker's value. The provider's default has no name, so it gets one here. */
-export const toModelKey = (value: string | null): string => value ?? CHAT.model.defaultKey
+export const toModelKey = (value: string | null): string => value ?? CHAT.run.defaultKey
 
 /** The model a picker's value stands for, among those a provider lists. */
 export const findModel = (models: ProviderModels, key: string): ModelOption | undefined =>
@@ -111,13 +122,34 @@ export const findModel = (models: ProviderModels, key: string): ModelOption | un
 export const getAgentName = (option: AgentOption): string =>
   `${option.label} (${option.accountLabel})`
 
-/**
- * What is asked before a chat is restarted under another agent or account: whether it carries on
- * with the conversation there (`carries`, another account of an agent that takes it along) or
- * starts a new one.
- */
-export const getSwitchMessage = (option: AgentOption, carries: boolean): string =>
-  `${CHAT.agent.confirm.lead}${getAgentName(option)}${carries ? CHAT.agent.confirm.carry : CHAT.agent.confirm.trail}`
+/** What is asked before a chat is restarted under another agent: it is a new conversation. */
+export const getSwitchMessage = (option: AgentOption): string =>
+  `${CHAT.agent.confirm.lead}${getAgentName(option)}${CHAT.agent.confirm.trail}`
+
+/** What a chat runs as, on its chip: "Opus 5.5 · High · work". Without models, its account. */
+export const getRunLabel = (
+  models: ProviderModels | undefined,
+  model: string | null,
+  effort: string | null,
+  account: string,
+): string => {
+  if (!models || models.models.length === 0) return account
+  const current = selectedModel(models, model)
+  const level = current.effort ? selectedEffort(models, effort) : null
+  const parts = [current.label, level ? effortLabel(models, level) : '', account]
+
+  return parts.filter(Boolean).join(CHAT.run.separator)
+}
+
+/** The first models and the rest. One alone is not worth folding away. */
+export const splitModels = (models: ModelOption[], featured: number): SplitModels =>
+  models.length > featured + 1
+    ? { featured: models.slice(0, featured), older: models.slice(featured) }
+    : { featured: models, older: [] }
+
+/** How far along the effort ladder a level is, as a share of the track. */
+export const getEffortFill = (at: number, count: number): `${number}%` =>
+  `${(at / Math.max(1, count - 1)) * 100}%`
 
 /** "3 agents working in the background". */
 export const getAgentsLabel = (count: number): string =>

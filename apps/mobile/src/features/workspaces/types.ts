@@ -1,14 +1,9 @@
+import type { AccountLogin, AccountView, NewAgentRow } from '@soromi/core'
 import type { SignInStep } from '@soromi/protocol'
 import type { ReactNode } from 'react'
 
 //Type
 import type { SegmentedOption } from '@/components'
-
-/** A value to pick, with what it is called. */
-export type Choice = {
-  value: string
-  label: string
-}
 
 export type FieldProps = {
   label: string
@@ -44,17 +39,42 @@ export type SaveBarProps = {
 }
 
 /** The parts of a workspace's settings, one on screen at a time. */
-export type SettingsTab = 'general' | 'agents' | 'advanced'
+export type SettingsTab = 'general' | 'agents' | 'integrations' | 'advanced'
 
-export type ChoiceFieldProps = {
-  /** What the sheet is titled: what is being chosen. */
-  title: string
-  value: string
-  choices: Choice[]
-  /** Before the value on the chip: a provider's mark, say. */
-  leading?: ReactNode
-  disabled?: boolean
-  onChange: (value: string) => void
+/** A colour to give a workspace, with its name. */
+export type Swatch = { hex: string; label: string }
+
+export type ColorSwatchProps = {
+  color: string
+  label: string
+  selected: boolean
+  onSelect: (color: string) => void
+}
+
+export type ColorFieldProps = {
+  /** The workspace's name, whose letters its tile has. */
+  name: string
+  /** Every workspace's name, which decides how many letters tell this one apart. */
+  names: string[]
+  color: string
+  onChange: (color: string) => void
+}
+
+export type NewAgentProps = {
+  row: NewAgentRow
+  onChange: (agent: string, change: { on?: boolean; account?: string }) => void
+}
+
+export type AccountEntryProps = {
+  account: AccountView
+  /** What its integrations come to; absent while none is listed yet. */
+  integrations: { text: string; warn: boolean } | undefined
+  onOpen: (name: string) => void
+}
+
+export type LoginRowProps = {
+  account: string
+  login: AccountLogin
 }
 
 export type FoldersFieldProps = {
@@ -134,12 +154,36 @@ export type WorkspacesConfig = {
     name: string
     namePlaceholder: string
     folders: string
-    agent: string
-    account: string
+    agents: string
+    agentsHint: string
+    /** Over an agent's accounts to pick from, and what a tap on the one it has does. */
+    account: (agent: string) => string
+    accountHint: string
+    noAccount: string
     submit: string
     pending: string
     importFile: string
     importHint: string
+  }
+  color: {
+    title: string
+    hint: string
+    /** In the box the colour is shown behind. */
+    preview: string
+    /** How tall the preview is, in points. */
+    height: number
+    /** What a colour that is none of the app's is called. */
+    custom: string
+  }
+  /** The accounts on the computer, reached from the app's settings. */
+  accounts: {
+    title: string
+    about: string
+    readOnly: string
+    logins: string
+    noLogins: string
+    own: string
+    signedOut: (agents: string) => string
   }
   folders: {
     add: string
@@ -163,6 +207,8 @@ export type WorkspacesConfig = {
     foldersHint: string
     agents: string
     agentsHint: string
+    integrations: string
+    integrationsHint: string
     /** Beside an agent's first account. */
     defaultAccount: string
     addAccount: string
@@ -212,6 +258,8 @@ export type WorkspacesConfig = {
   signIn: {
     /** Under the account's name. */
     signedOut: string
+    signedIn: string
+    unknown: string
     signingIn: string
     action: string
     resume: string

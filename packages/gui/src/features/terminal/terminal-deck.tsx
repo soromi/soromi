@@ -20,6 +20,9 @@ import { ProviderIcon } from '@/shared/provider-icon'
 import type { Transport } from '@soromi/client'
 import type { SidebarMode } from '@/stores/app-store'
 
+//Utils
+import { openExternal } from '@/lib/host'
+
 /**
  * The active workspace's terminals. Each visited session keeps a live pane (parked when hidden), so
  * switching sessions or workspaces is instant and preserves scrollback. Sessions are navigated from
@@ -135,6 +138,7 @@ export function TerminalDeck({ transport }: { transport: Transport }) {
               session={id}
               active={id === currentSession}
               theme={terminalColors}
+              onOpenLink={openExternal}
             />
           )
         })}

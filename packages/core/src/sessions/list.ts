@@ -6,7 +6,7 @@ import { sessionStatus } from './status'
 /** How many idle sessions a workspace's list keeps in view before folding the rest away. */
 export const RECENT_IDLE = 3
 
-type Listed = Pick<SessionSummary, 'id' | 'status' | 'subagents' | 'updated'>
+type Listed = Pick<SessionSummary, 'id' | 'status' | 'subagents' | 'updated' | 'pinned'>
 type Named = Pick<SessionSummary, 'id' | 'title' | 'topic' | 'account'>
 
 const IDLE = 3
@@ -158,8 +158,8 @@ export function sessionAge(updated: number, now: number): string {
   return `${Math.floor(days / 30)}mo`
 }
 
-/** When a session was last at work, as a workspace's list groups it. */
-export type SessionBucket = 'today' | 'week' | 'older'
+/** Where a workspace's list puts a session: pinned, or by when it was last at work. */
+export type SessionBucket = 'pinned' | 'today' | 'week' | 'older'
 
 export interface SessionGroup<T> {
   id: SessionBucket
@@ -168,6 +168,7 @@ export interface SessionGroup<T> {
 }
 
 const BUCKETS: { id: SessionBucket; label: string }[] = [
+  { id: 'pinned', label: 'Pinned' },
   { id: 'today', label: 'Today' },
   { id: 'week', label: 'This week' },
   { id: 'older', label: 'Older' },
@@ -182,11 +183,12 @@ export function localDayStart(now: number): number {
 }
 
 /**
- * A workspace's sessions by when they were last at work: today (since midnight, local time), this
- * week (the seven days before that), and older, in that order, without the empty groups. A session
- * that is not idle is today's whatever its time. Within a group, what wants the person comes
- * first, then what is working, what finished, and the idle ones most recently at work first.
- * `statusOf` is the status the list goes by (see `arrangeSessions`).
+ * A workspace's sessions as its list shows them: the pinned ones first, in the order they were
+ * pinned, so they stay where the person put them; then the rest by when they were last at work:
+ * today (since midnight, local time), this week (the seven days before that), and older, without
+ * the empty groups. A session that is not idle is today's whatever its time. Within a day, what
+ * wants the person comes first, then what is working, what finished, and the idle ones most
+ * recently at work first. `statusOf` is the status the list goes by (see `arrangeSessions`).
  */
 export function groupSessions<T extends Listed>(
   sessions: T[],
@@ -196,6 +198,7 @@ export function groupSessions<T extends Listed>(
   const dayStart = localDayStart(now)
   const weekStart = dayStart - 7 * 86_400
   const bucketOf = (session: T, rank: number): SessionBucket => {
+    if (session.pinned != null) return 'pinned'
     if (rank < IDLE) return 'today'
     const at = session.updated ?? 0
     if (at >= dayStart) return 'today'
@@ -204,13 +207,17 @@ export function groupSessions<T extends Listed>(
     return 'older'
   }
   const ordered = ranked(sessions, statusOf)
+  const pinned = sessions
+    .filter((session) => session.pinned != null)
+    .sort((a, b) => (a.pinned ?? 0) - (b.pinned ?? 0))
 
   return BUCKETS.map(({ id, label }) => ({
     id,
     label,
-    sessions: ordered
-      .filter((one) => bucketOf(one.session, one.rank) === id)
-      .map((one) => one.session),
+    sessions:
+      id === 'pinned'
+        ? pinned
+        : ordered.filter((one) => bucketOf(one.session, one.rank) === id).map((one) => one.session),
   })).filter((group) => group.sessions.length > 0)
 }
 

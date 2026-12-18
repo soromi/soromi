@@ -1,10 +1,12 @@
-import { usageResets, usageSummary } from '@soromi/core'
+import { groupLoginUsage, sameLogin, usageAgentName, usagePeak, usageResets } from '@soromi/core'
 
 //Constants
 import { USAGE } from './constants/usage'
 
 //Type
-import type { AgentUsage, UsageWindow } from '@soromi/protocol'
+import type { Login } from '@soromi/core'
+import type { LoginUsage, UsageWindow } from '@soromi/protocol'
+import type { AccountUsage } from './types'
 
 /** A plan as the account names it, each word capitalized: `max` reads "Max". */
 export const getPlanLabel = (plan: string): string =>
@@ -17,11 +19,18 @@ export const getPlanLabel = (plan: string): string =>
 export const getResetText = (window: UsageWindow, now: number): string | null =>
   window.resetsAt === undefined ? null : usageResets(window.resetsAt, now)
 
-export const getAgentKey = (usage: AgentUsage): string => usage.agent
+export const getAccountKey = (group: AccountUsage): string => group.account
 
-/** The chat's usage line as a screen reader says it: "Usage: Claude 9%, Codex 62%". */
-export const getLineLabel = (agents: AgentUsage[]): string => {
-  const summary = usageSummary(agents)
+export const getLoginKey = (login: LoginUsage): string => `${login.account}/${login.agent}`
 
-  return summary ? `${USAGE.title}: ${summary}` : USAGE.title
-}
+/** Logins' usage by account: those of `logins`, or every one's. */
+export const toAccounts = (usage: LoginUsage[], logins: Login[], all: boolean): AccountUsage[] =>
+  groupLoginUsage(usage, all ? undefined : logins)
+
+/** How full a login's fullest window is, as last read; `null` when that is not known. */
+export const getPeak = (usage: LoginUsage[], login: Login | undefined): number | null =>
+  login ? usagePeak(usage.find((one) => sameLogin(one, login))?.usage) : null
+
+/** The chat's usage line as a screen reader says it: "Usage: work, Claude 9%". */
+export const getLineLabel = (login: Login, peak: number | null): string =>
+  `${USAGE.title}: ${login.account}, ${usageAgentName(login.agent)}${peak === null ? '' : ` ${peak}%`}`

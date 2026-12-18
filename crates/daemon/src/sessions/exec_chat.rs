@@ -30,10 +30,16 @@ pub struct ExecChatSession {
     env: Option<Vec<(String, String)>>,
     // The provider's own conversation id, captured from a `SessionId` frame and resumed next turn.
     resume_id: Arc<Mutex<Option<String>>>,
+    // The same, for whoever keeps it so the conversation is picked up again after a restart.
+    resume_tx: Arc<watch::Sender<Option<String>>>,
     model: Arc<Mutex<(Option<String>, Option<String>)>>,
     permission_mode: Arc<Mutex<PermissionMode>>,
     // The turn's process, so `interrupt` can kill it.
     child: Arc<tokio::sync::Mutex<Option<Child>>>,
+    // Held for the whole of a turn: a turn sent while one runs waits for it to end, since each is
+    // a process of its own that resumes the same conversation. Two at once would fight over it, and
+    // the second's process would take the first's place in `child`, which kills the first.
+    turn: Arc<tokio::sync::Mutex<()>>,
 
     status_tx: Arc<watch::Sender<Status>>,
     status_rx: watch::Receiver<Status>,
@@ -76,10 +82,12 @@ impl ExecChatSession {
             program: program.to_string(),
             cwd: cwd.to_string(),
             env: env.map(<[_]>::to_vec),
+            resume_tx: Arc::new(watch::channel(resume_id.clone()).0),
             resume_id: Arc::new(Mutex::new(resume_id)),
             model: Arc::new(Mutex::new((model, effort))),
             permission_mode: Arc::new(Mutex::new(permission_mode)),
             child: Arc::new(tokio::sync::Mutex::new(None)),
+            turn: Arc::new(tokio::sync::Mutex::new(())),
             status_tx: Arc::new(status_tx),
             status_rx,
             chat_log: Arc::new(ChatLog::new(seed)),
@@ -94,8 +102,11 @@ impl ExecChatSession {
     }
 
     /// Runs one turn: records the prompt, spawns the provider's per-turn command, and pumps its output
-    /// through `parse_chat_frame` until it exits. `files` are ignored for now (no attachment path yet).
+    /// through `parse_chat_frame` until it exits. One sent while another runs waits for it to end,
+    /// and only then shows in the chat, after what that one said. `files` are ignored for now (no
+    /// attachment path yet).
     pub async fn send_turn(&self, text: &str, _files: &[ChatFile]) {
+        let _turn = self.turn.lock().await;
         let user = ChatEvent::User {
             text: text.to_string(),
             files: Vec::new(),
@@ -152,15 +163,26 @@ impl ExecChatSession {
 
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            if let Some(update) = self.provider.context_tokens(&line) {
+            let read = self.provider.read_chat_line(&line);
+            if let Some(update) = read.context {
                 let _ = self.context_tx.send(update);
             }
-            self.apply(self.provider.parse_chat_frame(&line));
+            self.apply(read.frame);
         }
-        // The process exited: the turn is over (a `turn.completed` already set Idle; this also covers
-        // a crash or an interrupt that closed stdout).
-        let _ = self.status_tx.send(Status::Idle);
+        // The process exited: the turn is over. A `turn.completed` has usually said so already; this
+        // covers a crash or an interrupt that closed stdout, without saying it twice (an idle chat
+        // is when its queue sends the next message).
+        self.settle_idle();
         *self.child.lock().await = None;
+    }
+
+    /// Idle, unless it already is.
+    fn settle_idle(&self) {
+        self.status_tx.send_if_modified(|status| {
+            let changed = *status != Status::Idle;
+            *status = Status::Idle;
+            changed
+        });
     }
 
     /// Maps one parsed frame onto the channels.
@@ -174,19 +196,25 @@ impl ExecChatSession {
             ChatFrame::Delta(text) => {
                 self.delta.append(&text);
             }
+            ChatFrame::Status(Status::Idle) => {
+                self.delta.reset();
+                self.settle_idle();
+            }
             ChatFrame::Status(status) => {
-                if matches!(status, Status::Idle) {
-                    self.delta.reset();
-                }
                 let _ = self.status_tx.send(status);
             }
             ChatFrame::SessionId(id) => {
-                *self.resume_id.lock().unwrap() = Some(id);
+                *self.resume_id.lock().unwrap() = Some(id.clone());
+                self.resume_tx.send_if_modified(|known| {
+                    let changed = known.as_deref() != Some(id.as_str());
+                    *known = Some(id);
+                    changed
+                });
             }
             // A per-turn provider surfaces no interactive approvals or command lists yet.
             ChatFrame::Approval(..)
             | ChatFrame::Withdrawn(_)
-            | ChatFrame::Commands(_)
+            | ChatFrame::Init { .. }
             | ChatFrame::Ignore => {}
         }
     }
@@ -222,6 +250,10 @@ impl ExecChatSession {
     }
     pub fn subscribe_status(&self) -> watch::Receiver<Status> {
         self.status_rx.clone()
+    }
+    /// The agent's own conversation id as it becomes known (the first turn's `thread.started`).
+    pub fn subscribe_resume_id(&self) -> watch::Receiver<Option<String>> {
+        self.resume_tx.subscribe()
     }
     /// The transcript, for viewers to follow.
     pub fn chat_log(&self) -> &Arc<ChatLog> {
@@ -271,5 +303,126 @@ impl ExecChatSession {
 impl Drop for ExecChatSession {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use soromi_protocol::{ChatEvent, PermissionMode, Status};
+
+    use super::ExecChatSession;
+
+    /// A stand-in for `codex exec`: it answers its prompt (the last argument) after a while, says
+    /// the turn is done, and exits a moment later, as Codex does.
+    const FAKE_CODEX: &str = r#"#!/bin/sh
+for last; do :; done
+echo '{"type":"thread.started","thread_id":"t1"}'
+echo '{"type":"turn.started"}'
+sleep 0.4
+printf '{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"answer to %s"}}\n' "$last"
+echo '{"type":"turn.completed","usage":{"input_tokens":5}}'
+sleep 0.2
+"#;
+
+    #[tokio::test]
+    async fn a_message_sent_mid_turn_waits_for_it_and_neither_is_cut_short() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("codex");
+        std::fs::write(&program, FAKE_CODEX).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let chat = Arc::new(
+            ExecChatSession::spawn(
+                crate::providers::provider("codex").unwrap(),
+                &program.to_string_lossy(),
+                &dir.path().to_string_lossy(),
+                None,
+                Vec::new(),
+                None,
+                PermissionMode::Default,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+
+        let first = tokio::spawn({
+            let chat = chat.clone();
+            async move { chat.send_turn("first", &[]).await }
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let second = tokio::spawn({
+            let chat = chat.clone();
+            async move { chat.send_turn("second", &[]).await }
+        });
+        tokio::time::timeout(Duration::from_secs(10), async {
+            first.await.unwrap();
+            second.await.unwrap();
+        })
+        .await
+        .expect("both turns end");
+
+        let said: Vec<String> = chat
+            .chat_log()
+            .snapshot()
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::User { text, .. } => Some(format!("you: {text}")),
+                ChatEvent::Assistant { text } => Some(format!("codex: {text}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "you: first",
+                "codex: answer to first",
+                "you: second",
+                "codex: answer to second",
+            ]
+        );
+        assert_eq!(chat.status(), Status::Idle);
+    }
+
+    #[tokio::test]
+    async fn a_turn_says_it_is_idle_once_not_again_when_its_process_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("codex");
+        std::fs::write(&program, FAKE_CODEX).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let chat = ExecChatSession::spawn(
+            crate::providers::provider("codex").unwrap(),
+            &program.to_string_lossy(),
+            &dir.path().to_string_lossy(),
+            None,
+            Vec::new(),
+            None,
+            PermissionMode::Default,
+            None,
+            None,
+        )
+        .unwrap();
+        let mut status = chat.subscribe_status();
+        status.borrow_and_update();
+
+        let watching = tokio::spawn(async move {
+            let mut idles = 0;
+            while status.changed().await.is_ok() {
+                if *status.borrow_and_update() == Status::Idle {
+                    idles += 1;
+                }
+            }
+            idles
+        });
+        chat.send_turn("one", &[]).await;
+        drop(chat);
+        let idles = tokio::time::timeout(Duration::from_secs(5), watching)
+            .await
+            .expect("the session goes")
+            .unwrap();
+        assert_eq!(idles, 1);
     }
 }

@@ -16,6 +16,7 @@ import { DeviceService } from './device'
 import { KeychainService } from './keychain'
 
 //State
+import { AccountsStore } from '@/states/accounts/accounts.state'
 import { DaemonStore } from '@/states/daemon/daemon.state'
 import { LinkStore } from '@/states/link/link.state'
 import { WorkspaceStore } from '@/states/workspace/workspace.state'
@@ -69,11 +70,39 @@ const routeToWorkspace = (message: ServerMessage): void => {
       workspace.setFolderListing(listing)
       break
     }
+    case 'pull-requests':
+      workspace.setPulls(message.workspace, message.folder, {
+        repo: message.repo,
+        pulls: message.pulls,
+        error: message.error,
+      })
+      break
+    case 'pull-request':
+      workspace.setPull(message.workspace, message.folder, message.number, {
+        detail: message.detail,
+        error: message.error,
+      })
+      break
     case 'git-diff':
       workspace.setDiff(message.workspace, message.folder, message.path, message.staged, {
         patch: message.patch,
         truncated: message.truncated,
       })
+      break
+  }
+}
+
+/** And those about its accounts, to the accounts store. */
+const routeToAccounts = (message: ServerMessage): void => {
+  const accounts = AccountsStore.getState().actions
+  switch (message.type) {
+    case 'integrations': {
+      const { type: _, agent, account, ...list } = message
+      accounts.setIntegrations({ agent, account }, list)
+      break
+    }
+    case 'login-usage':
+      accounts.setUsage(message.logins, message.all)
       break
   }
 }
@@ -136,6 +165,7 @@ export const LinkService = {
     next.onMessage((message) => {
       applyServerMessage(DaemonStore.getState(), message)
       routeToWorkspace(message)
+      routeToAccounts(message)
       if (message.type === 'notify') {
         bannerListener?.(message)
       } else if (message.type === 'relay') {

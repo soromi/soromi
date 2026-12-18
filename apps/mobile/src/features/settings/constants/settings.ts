@@ -66,6 +66,7 @@ export const SETTINGS: SettingsConfig = {
     save: 'Save relay',
     saved: 'Saved. The phone reaches the computer through this relay now.',
   },
+  accounts: { accounts: 'Accounts', integrations: 'Integrations' },
   unpair: {
     action: 'Unpair from this computer',
     hint: 'The phone forgets this computer and goes on with another it is paired with. On a server, the terminals it opened there are closed too.',

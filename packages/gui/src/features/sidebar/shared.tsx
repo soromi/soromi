@@ -101,6 +101,26 @@ export function CloseGlyph({ size }: { size: number }) {
   )
 }
 
+/** A push pin, filled when the session is pinned. */
+export function PinGlyph({ size, filled }: { size: number; filled: boolean }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill={filled ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 4h6l-1 6 4 4H6l4-4z" />
+      <path d="M12 14v6" />
+    </svg>
+  )
+}
+
 /** A chevron pointing right, or down when `open`. */
 export function Chevron({ open, size = 10 }: { open: boolean; size?: number }) {
   return (

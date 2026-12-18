@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 //Packages
 import { useClientStore, useTransport, workspaceInitials } from '@soromi/client'
 import {
-  cn,
   ConfirmDialog,
   DotField,
   Input,
@@ -35,18 +34,19 @@ import { pickFolder } from '@/lib/host'
 import { PROVIDERS } from '@/config/providers'
 
 //Components
-import { OverlayShell } from '@/shared/overlay-shell'
+import { OverlayNav, OverlayNavItem, OverlayShell } from '@/shared/overlay-shell'
 import { ProviderIcon } from '@/shared/provider-icon'
-import { FolderIcon, InstructionsIcon, PaletteIcon, UsersIcon, WarningIcon } from './settings-icons'
+import { NavIntegrationsIcon } from '@/features/settings/nav-icons'
+import { AgentIcon, FolderIcon, InstructionsIcon, SlidersIcon, WarningIcon } from './settings-icons'
+import { WorkspaceIntegrations } from './workspace-integrations'
 
 /** A section title (small uppercase label). */
 const H2 =
-  'm-0 font-semibold text-[13px] text-[var(--soromi-text-faint)] uppercase tracking-[0.09em]'
+  'm-0 font-semibold text-[11px] text-[var(--soromi-text-muted)] uppercase tracking-[0.1em]'
 /** The section header row. */
-const SECTION_HEAD = 'mt-9 mb-3 flex items-baseline justify-between'
+const SECTION_HEAD = 'mt-11 mb-3 flex items-baseline justify-between'
 /** A bordered content card. */
-const CARD =
-  'overflow-hidden rounded-[14px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-sidebar)]'
+const CARD = 'overflow-hidden rounded-[12px] border border-[var(--soromi-border)]'
 /** A row inside a card (folder / notification). */
 const FOLDER_ROW =
   'flex items-center justify-between gap-3 border-[var(--soromi-border-subtle)] border-b px-4 py-[13px]'
@@ -56,18 +56,23 @@ const MONO =
 /** The secondary caption under a row / section. */
 const FOLDER_PATH =
   'overflow-hidden text-ellipsis whitespace-nowrap text-[11.5px] text-[var(--soromi-text-faint)]'
+/** A page's title, and the line under it. */
+const PAGE_TITLE = 'm-0 mb-5 font-medium text-[22px] text-[var(--soromi-text)] tracking-[-0.01em]'
+const PAGE_HINT = 'm-0 -mt-2 mb-5 text-[14px] text-[var(--soromi-text-muted)] leading-[1.6]'
 /** The muted help paragraph. */
 const HELP = 'mt-[11px] mb-0 text-[12.5px] text-[var(--soromi-text-faint)] leading-[1.55]'
 
 const NAV = [
+  { id: 'general', label: 'General', icon: <SlidersIcon /> },
   { id: 'folders', label: 'Folders', icon: <FolderIcon /> },
-  { id: 'agents', label: 'Agent accounts', icon: <UsersIcon /> },
-  { id: 'color', label: 'Color', icon: <PaletteIcon /> },
+  { id: 'agents', label: 'Agent accounts', icon: <AgentIcon /> },
+  { id: 'integrations', label: 'Integrations', icon: <NavIntegrationsIcon /> },
   { id: 'instructions', label: 'Instructions', icon: <InstructionsIcon /> },
-  { id: 'danger', label: 'Danger zone', icon: <WarningIcon />, danger: true },
-]
+  { id: 'danger', label: 'Danger zone', icon: <WarningIcon /> },
+] as const
 
-/** Full-page workspace settings: section nav, folders, agent accounts, instructions, danger zone. */
+/** Full-page workspace settings, a page each: general, folders, agent accounts, integrations,
+ * instructions, danger zone. What is changed on any of them is saved together. */
 export function WorkspaceSettings({ workspace }: { workspace: string }) {
   const transport = useTransport()
   const { summary, accounts, muted, setMuted } = useClientStore(
@@ -207,98 +212,74 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
   const exportSpace = () => transport.send({ type: 'export-space', workspace })
   const removeSpace = () => setRemoveOpen(true)
 
-  // Highlight the nav item for the section currently near the top of the scroll area.
-  const contentRef = useRef<HTMLDivElement>(null)
-  const [active, setActive] = useState('folders')
-
-  useEffect(() => {
-    const root = contentRef.current
-    if (!root) return
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries.filter((e) => e.isIntersecting)
-        if (visible.length === 0) return
-        const top = visible.reduce((a, b) =>
-          a.boundingClientRect.top < b.boundingClientRect.top ? a : b,
-        )
-        setActive(top.target.getAttribute('data-sec') ?? 'folders')
-      },
-      { root, rootMargin: '0px 0px -70% 0px' },
-    )
-    for (const section of root.querySelectorAll('[data-sec]')) observer.observe(section)
-
-    return () => observer.disconnect()
-  }, [])
-
-  const goTo = (id: string) =>
-    contentRef.current
-      ?.querySelector(`[data-sec="${id}"]`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const [section, setSection] = useState<(typeof NAV)[number]['id']>('general')
 
   return (
-    <OverlayShell title={workspace}>
-      <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[212px] flex-none flex-col gap-[3px] px-3.5 py-5">
-          <div className="px-3 pb-2.5 font-semibold text-[11px] text-[var(--soromi-text-faint)] uppercase tracking-[0.1em]">
-            Settings
-          </div>
-          {NAV.map((item) => {
-            const isActive = active === item.id
-            return (
+    <OverlayShell
+      title={workspace}
+      nav={
+        <OverlayNav label="Settings">
+          {NAV.map((item) => (
+            <OverlayNavItem
+              key={item.id}
+              icon={item.icon}
+              label={item.label}
+              active={section === item.id}
+              danger={item.id === 'danger'}
+              onClick={() => setSection(item.id)}
+            />
+          ))}
+        </OverlayNav>
+      }
+      footer={
+        changed && (
+          <div className="flex h-[64px] flex-none items-center justify-between gap-4 border-[var(--soromi-border-subtle)] border-t bg-[var(--soromi-bg-app)] px-[26px]">
+            <span className="flex items-center gap-[9px] text-[13px] text-[var(--soromi-text-dim)]">
+              <span className="h-[7px] w-[7px] rounded-full bg-[var(--soromi-amber)]" />
+              Unsaved changes
+            </span>
+            <div className="flex items-center gap-2.5">
               <button
-                key={item.id}
                 type="button"
-                className={cn(
-                  'flex cursor-pointer appearance-none items-center gap-[11px] rounded-[9px] border-none bg-transparent px-3 py-[9px] text-left font-medium text-[13.5px] transition-colors',
-                  isActive
-                    ? item.danger
-                      ? 'bg-[var(--soromi-bg-hover)] text-[var(--soromi-danger-soft)]'
-                      : 'bg-[var(--soromi-bg-hover)] text-[var(--soromi-text)]'
-                    : 'text-[var(--soromi-text-faint)] hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text-dim)]',
-                )}
-                onClick={() => goTo(item.id)}
+                onClick={discard}
+                className="cursor-pointer appearance-none rounded-[10px] border border-[var(--soromi-border-strong)] bg-transparent px-[18px] py-[10px] font-semibold text-[13.5px] text-[var(--soromi-text-dim)] transition-colors hover:border-[var(--soromi-text-ghost)]"
               >
-                <span
-                  className={cn(
-                    'flex h-[18px] w-[18px] flex-none items-center justify-center',
-                    isActive
-                      ? item.danger
-                        ? 'text-[var(--soromi-danger-soft)]'
-                        : 'text-[var(--soromi-accent)]'
-                      : 'text-[var(--soromi-text-faint)]',
-                  )}
-                >
-                  {item.icon}
-                </span>
-                {item.label}
+                Discard
               </button>
-            )
-          })}
-        </nav>
-
-        <div
-          ref={contentRef}
-          className="mr-2 mb-2 flex-1 overflow-y-auto rounded-[12px] border border-[var(--soromi-border-panel)] bg-[var(--soromi-bg-terminal)] [box-shadow:var(--soromi-shadow-panel)]"
-        >
-          <div className="mx-auto max-w-[720px] px-7 pt-10 pb-14">
-            <header className="flex items-center gap-3.5">
+              <button
+                type="button"
+                onClick={save}
+                className="cursor-pointer appearance-none rounded-[10px] border-none bg-[var(--soromi-accent)] px-[22px] py-[10px] font-bold text-[13.5px] text-[var(--soromi-accent-on)] hover:bg-[var(--soromi-accent-hover)]"
+              >
+                Save changes
+              </button>
+            </div>
+          </div>
+        )
+      }
+    >
+      <div className="mx-auto max-w-[894px] px-8 pt-14 pb-24">
+        {section === 'general' && (
+          <>
+            <header className="flex items-center gap-5">
               <span
-                className="flex h-[46px] w-[46px] flex-none items-center justify-center rounded-xl font-bold text-base"
+                className="flex h-[62px] w-[62px] flex-none items-center justify-center rounded-[14px] font-semibold text-[20px]"
                 style={{ background: tint(shownColor, 22), color: shownColor }}
               >
-                {workspace.charAt(0).toUpperCase()}
+                {workspaceInitials(workspace, workspaceNames)}
               </span>
               <div>
-                <div className="font-semibold text-[var(--soromi-text)] text-lg">{workspace}</div>
-                <div className="mt-[3px] text-[13px] text-[var(--soromi-text-faint)]">
+                <div className="font-medium text-[24px] text-[var(--soromi-text)] tracking-[-0.01em]">
+                  {workspace}
+                </div>
+                <div className="mt-1 text-[14px] text-[var(--soromi-text-muted)]">
                   {folderPaths.length} {folderPaths.length === 1 ? 'folder' : 'folders'} ·{' '}
                   {agents.length} {agents.length === 1 ? 'agent' : 'agents'}
                 </div>
               </div>
             </header>
 
-            <section data-sec="name">
+            <section>
               <div className={SECTION_HEAD}>
                 <h2 className={H2}>Name</h2>
               </div>
@@ -309,131 +290,7 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
                 onChange={(event) => setName(event.target.value)}
               />
             </section>
-
-            <section data-sec="folders">
-              <div className={SECTION_HEAD}>
-                <h2 className={H2}>Folders</h2>
-              </div>
-              <div className={CARD}>
-                {folderPaths.map((path) => (
-                  <div key={path} className={FOLDER_ROW}>
-                    <div className="flex min-w-0 flex-col gap-[3px]">
-                      <span className={MONO}>{basename(path)}</span>
-                      <span className={FOLDER_PATH} title={path}>
-                        {path}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="flex-none cursor-pointer appearance-none rounded-lg border-none bg-transparent px-2.5 py-[5px] font-medium text-[var(--soromi-danger-soft)] text-[12.5px] transition-colors enabled:hover:bg-[var(--soromi-bg-hover)] disabled:cursor-default disabled:opacity-35"
-                      disabled={folderPaths.length <= 1}
-                      onClick={() => dropFolder(path)}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  className="flex w-full cursor-pointer appearance-none items-center gap-[9px] border-none bg-transparent px-4 py-[13px] font-semibold text-[13.5px] text-[var(--soromi-accent)] hover:bg-[var(--soromi-bg-hover)]"
-                  onClick={addFolder}
-                >
-                  <FolderIcon /> Add folder…
-                </button>
-              </div>
-              <p className={HELP}>
-                Adding or removing folders relaunches this workspace's tabs so agents pick up the
-                new paths.
-              </p>
-            </section>
-
-            <section data-sec="agents">
-              <div className={SECTION_HEAD}>
-                <h2 className={H2}>Agent accounts</h2>
-              </div>
-              <div className="flex flex-col gap-3">
-                {agentRows.map((row) => (
-                  <div
-                    key={row.agent}
-                    className="flex items-start gap-4 rounded-[13px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-sidebar)] px-4 py-3"
-                  >
-                    <span className="flex h-9 w-[130px] flex-none items-center gap-[11px] text-[var(--soromi-text)] text-sm">
-                      <ProviderIcon provider={row.agent} size={16} />
-                      {row.label}
-                    </span>
-                    <div className="flex flex-col gap-2">
-                      {row.chosen.map((account, index) => (
-                        <div key={account} className="flex items-center gap-2">
-                          <Select
-                            value={account}
-                            onValueChange={(value) => value && setAccount(row.agent, index, value)}
-                          >
-                            <SelectTrigger className="w-[200px] flex-none rounded-[9px] bg-[var(--soromi-bg-field)]">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {row.options
-                                .filter(
-                                  (option) =>
-                                    option.value === account || !row.chosen.includes(option.value),
-                                )
-                                .map((option) => (
-                                  <SelectItem key={option.value} value={option.value}>
-                                    {option.label}
-                                  </SelectItem>
-                                ))}
-                            </SelectContent>
-                          </Select>
-                          {index === 0 ? (
-                            row.chosen.length > 1 && (
-                              <span className="text-[11px] text-[var(--soromi-text-faint)]">
-                                Default
-                              </span>
-                            )
-                          ) : (
-                            <button
-                              type="button"
-                              title="Remove this account"
-                              onClick={() => dropAccount(row.agent, index)}
-                              className="flex h-[26px] w-[26px] cursor-pointer appearance-none items-center justify-center rounded-[7px] border-none bg-transparent text-[var(--soromi-text-faint)] hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text-dim)]"
-                            >
-                              <svg
-                                width="13"
-                                height="13"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="1.9"
-                                strokeLinecap="round"
-                                aria-hidden="true"
-                              >
-                                <path d="M6 6l12 12M18 6L6 18" />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      {row.spare.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => addAccount(row.agent, row.spare[0])}
-                          className="flex w-fit cursor-pointer appearance-none items-center gap-1.5 rounded-md border-none bg-transparent px-1 py-0.5 text-[12px] text-[var(--soromi-text-faint)] hover:text-[var(--soromi-text-dim)]"
-                        >
-                          + Add another account
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className={HELP}>
-                New tabs run under an agent's default account. With more than one, each session can
-                be moved to another from its composer, or started under one from New session.
-                Changing the default relaunches the tabs that follow it.
-              </p>
-            </section>
-
-            <section data-sec="color">
+            <section>
               <div className={SECTION_HEAD}>
                 <h2 className={H2}>Color</h2>
               </div>
@@ -441,7 +298,7 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
                 {/* The color as the app wears it: the tile, and a new chat's field of dots. */}
                 <div
                   aria-hidden="true"
-                  className="relative h-[150px] border-[var(--soromi-border-subtle)] border-b bg-[var(--soromi-bg-inset)]"
+                  className="relative h-[150px] border-[var(--soromi-border-subtle)] border-b bg-[var(--soromi-bg-terminal)]"
                 >
                   <div className="absolute inset-0">
                     <DotField color={shownColor} {...PREVIEW_FIELD} />
@@ -453,16 +310,16 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
                     {workspaceInitials(workspace, workspaceNames)}
                   </span>
                   <div className="-translate-x-1/2 absolute bottom-4 left-1/2 box-border flex h-[34px] w-[min(420px,70%)] items-center justify-between rounded-[9px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-terminal)] pr-1.5 pl-3">
-                    <span className="text-[12px] text-[var(--soromi-text-ghost)]">
+                    <span className="text-[12px] text-[var(--soromi-text-faint)]">
                       Message the agent…
                     </span>
                     <span className="h-[22px] w-[22px] rounded-[6px] bg-[var(--soromi-accent)]" />
                   </div>
                 </div>
-                <div className={FOLDER_ROW}>
-                  <div className="flex min-w-0 flex-col gap-[3px]">
-                    <span>Workspace color</span>
-                    <span className={FOLDER_PATH}>
+                <div className="flex items-center gap-6 px-[22px] py-4">
+                  <div className="flex min-w-0 flex-1 flex-col gap-[3px] leading-[1.5]">
+                    <span className="text-[14px] text-[var(--soromi-text)]">Workspace color</span>
+                    <span className="text-[13px] text-[var(--soromi-text-muted)]">
                       Shows on its tile in the rail and on its sessions in Needs you.
                     </span>
                   </div>
@@ -511,32 +368,17 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
                 </div>
               </div>
             </section>
-
-            <section data-sec="instructions">
-              <div className={SECTION_HEAD}>
-                <h2 className={H2}>Instructions</h2>
-              </div>
-              <p className={HELP} style={{ marginTop: 0, marginBottom: 11 }}>
-                Appended to the agent's system prompt. Applies to new tabs (Claude only, for now).
-              </p>
-              <Textarea
-                className="min-h-[120px]"
-                rows={6}
-                placeholder="e.g. This is a monorepo. Prefer pnpm. Never edit generated files."
-                value={instructions}
-                onChange={(event) => setInstructions(event.target.value)}
-              />
-            </section>
-
-            <section data-sec="notifications">
+            <section>
               <div className={SECTION_HEAD}>
                 <h2 className={H2}>Notifications</h2>
               </div>
               <div className={CARD}>
-                <div className={FOLDER_ROW}>
-                  <div className="flex min-w-0 flex-col gap-[3px]">
-                    <span>Desktop notifications</span>
-                    <span className={FOLDER_PATH}>
+                <div className="flex items-center justify-between gap-6 px-[22px] py-4">
+                  <div className="flex min-w-0 flex-col gap-[3px] leading-[1.5]">
+                    <span className="text-[14px] text-[var(--soromi-text)]">
+                      Desktop notifications
+                    </span>
+                    <span className="text-[13px] text-[var(--soromi-text-muted)]">
                       Play a sound and show a banner when this workspace needs you (while the app is
                       in the background).
                     </span>
@@ -545,76 +387,196 @@ export function WorkspaceSettings({ workspace }: { workspace: string }) {
                 </div>
               </div>
             </section>
-
-            <section data-sec="danger">
-              <div className={SECTION_HEAD}>
-                <h2 className={H2}>Danger zone</h2>
-              </div>
-              <div className="overflow-hidden rounded-[14px] border border-[color-mix(in_srgb,var(--soromi-danger-soft)_28%,transparent)] bg-[color-mix(in_srgb,var(--soromi-danger-soft)_5%,transparent)]">
-                <div className="flex items-center justify-between gap-4 border-[color-mix(in_srgb,var(--soromi-danger-soft)_18%,transparent)] border-b px-[18px] py-4">
-                  <div className="min-w-0">
-                    <div className="text-[13.5px] text-[var(--soromi-text-dim)]">
-                      Export workspace
-                    </div>
-                    <div className="mt-0.5 text-[12.5px] text-[var(--soromi-text-faint)]">
-                      Write <span className={MONO}>soromi.space.json</span> to the workspace root.
-                    </div>
+          </>
+        )}
+        {section === 'folders' && (
+          <section>
+            <h2 className={PAGE_TITLE}>Folders</h2>
+            <div className={CARD}>
+              {folderPaths.map((path) => (
+                <div key={path} className={FOLDER_ROW}>
+                  <div className="flex min-w-0 flex-col gap-[3px]">
+                    <span className={MONO}>{basename(path)}</span>
+                    <span className={FOLDER_PATH} title={path}>
+                      {path}
+                    </span>
                   </div>
                   <button
                     type="button"
-                    onClick={exportSpace}
-                    className="flex-none cursor-pointer appearance-none rounded-[9px] border border-[color-mix(in_srgb,var(--soromi-danger-soft)_40%,transparent)] bg-transparent px-[15px] py-[9px] font-semibold text-[13px] text-[var(--soromi-danger-soft)] transition-colors hover:bg-[color-mix(in_srgb,var(--soromi-danger-soft)_12%,transparent)]"
+                    className="flex-none cursor-pointer appearance-none rounded-lg border-none bg-transparent px-2.5 py-[5px] font-medium text-[var(--soromi-danger-soft)] text-[12.5px] transition-colors enabled:hover:bg-[var(--soromi-bg-hover)] disabled:cursor-default disabled:opacity-35"
+                    disabled={folderPaths.length <= 1}
+                    onClick={() => dropFolder(path)}
                   >
-                    Export
+                    Remove
                   </button>
                 </div>
-                <div className="flex items-center justify-between gap-4 px-[18px] py-4">
-                  <div className="min-w-0">
-                    <div className="text-[13.5px] text-[var(--soromi-text-dim)]">
-                      Delete workspace
-                    </div>
-                    <div className="mt-0.5 text-[12.5px] text-[var(--soromi-text-faint)]">
-                      Removes it and stops its agents. This can't be undone.
-                    </div>
+              ))}
+              <button
+                type="button"
+                className="flex w-full cursor-pointer appearance-none items-center gap-[9px] border-none bg-transparent px-4 py-[13px] font-semibold text-[13.5px] text-[var(--soromi-accent)] hover:bg-[var(--soromi-bg-hover)]"
+                onClick={addFolder}
+              >
+                <FolderIcon /> Add folder…
+              </button>
+            </div>
+            <p className={HELP}>
+              Adding or removing folders relaunches this workspace's tabs so agents pick up the new
+              paths.
+            </p>
+          </section>
+        )}
+        {section === 'agents' && (
+          <section>
+            <h2 className={PAGE_TITLE}>Agent accounts</h2>
+            <div className="flex flex-col gap-3">
+              {agentRows.map((row) => (
+                <div
+                  key={row.agent}
+                  className="flex items-start gap-4 rounded-[13px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-sidebar)] px-4 py-3"
+                >
+                  <span className="flex h-9 w-[130px] flex-none items-center gap-[11px] text-[var(--soromi-text)] text-sm">
+                    <ProviderIcon provider={row.agent} size={16} />
+                    {row.label}
+                  </span>
+                  <div className="flex flex-col gap-2">
+                    {row.chosen.map((account, index) => (
+                      <div key={account} className="flex items-center gap-2">
+                        <Select
+                          value={account}
+                          onValueChange={(value) => value && setAccount(row.agent, index, value)}
+                        >
+                          <SelectTrigger className="w-[200px] flex-none rounded-[9px] bg-[var(--soromi-bg-field)]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {row.options
+                              .filter(
+                                (option) =>
+                                  option.value === account || !row.chosen.includes(option.value),
+                              )
+                              .map((option) => (
+                                <SelectItem key={option.value} value={option.value}>
+                                  {option.label}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                        {index === 0 ? (
+                          row.chosen.length > 1 && (
+                            <span className="text-[11px] text-[var(--soromi-text-faint)]">
+                              Default
+                            </span>
+                          )
+                        ) : (
+                          <button
+                            type="button"
+                            title="Remove this account"
+                            onClick={() => dropAccount(row.agent, index)}
+                            className="flex h-[26px] w-[26px] cursor-pointer appearance-none items-center justify-center rounded-[7px] border-none bg-transparent text-[var(--soromi-text-faint)] hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text-dim)]"
+                          >
+                            <svg
+                              width="13"
+                              height="13"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.9"
+                              strokeLinecap="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M6 6l12 12M18 6L6 18" />
+                            </svg>
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {row.spare.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => addAccount(row.agent, row.spare[0])}
+                        className="flex w-fit cursor-pointer appearance-none items-center gap-1.5 rounded-md border-none bg-transparent px-1 py-0.5 text-[12px] text-[var(--soromi-text-faint)] hover:text-[var(--soromi-text-dim)]"
+                      >
+                        + Add another account
+                      </button>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={removeSpace}
-                    className="flex-none cursor-pointer appearance-none rounded-[9px] border-none bg-[var(--soromi-danger-soft)] px-[15px] py-[9px] font-bold text-[13px] text-[var(--soromi-danger-on)] hover:bg-[var(--soromi-danger-hover)]"
-                  >
-                    Delete…
-                  </button>
                 </div>
+              ))}
+            </div>
+            <p className={HELP}>
+              New tabs run under an agent's default account. With more than one, each session can be
+              moved to another from its composer, or started under one from New session. Changing
+              the default relaunches the tabs that follow it.
+            </p>
+          </section>
+        )}
+        {section === 'integrations' && (
+          <section>
+            <h2 className={PAGE_TITLE}>Integrations</h2>
+            <p className={PAGE_HINT}>
+              What this workspace's agents can use. Integrations belong to an account, so you set
+              them up once there and every workspace using that account gets them.
+            </p>
+            {summary && <WorkspaceIntegrations workspace={summary} bindings={bindings} />}
+          </section>
+        )}
+        {section === 'instructions' && (
+          <section>
+            <h2 className={PAGE_TITLE}>Instructions</h2>
+            <p className={PAGE_HINT}>
+              Appended to the agent's system prompt. Applies to new tabs (Claude only, for now).
+            </p>
+            <Textarea
+              className="min-h-[120px]"
+              rows={6}
+              placeholder="e.g. This is a monorepo. Prefer pnpm. Never edit generated files."
+              value={instructions}
+              onChange={(event) => setInstructions(event.target.value)}
+            />
+          </section>
+        )}
+        {section === 'danger' && (
+          <section>
+            <h2 className={PAGE_TITLE}>Danger zone</h2>
+            <div className="overflow-hidden rounded-[14px] border border-[color-mix(in_srgb,var(--soromi-danger-soft)_28%,transparent)] bg-[color-mix(in_srgb,var(--soromi-danger-soft)_5%,transparent)]">
+              <div className="flex items-center justify-between gap-4 border-[color-mix(in_srgb,var(--soromi-danger-soft)_18%,transparent)] border-b px-[18px] py-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-[var(--soromi-text-dim)]">
+                    Export workspace
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-[var(--soromi-text-faint)]">
+                    Write <span className={MONO}>soromi.space.json</span> to the workspace root.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={exportSpace}
+                  className="flex-none cursor-pointer appearance-none rounded-[9px] border border-[color-mix(in_srgb,var(--soromi-danger-soft)_40%,transparent)] bg-transparent px-[15px] py-[9px] font-semibold text-[13px] text-[var(--soromi-danger-soft)] transition-colors hover:bg-[color-mix(in_srgb,var(--soromi-danger-soft)_12%,transparent)]"
+                >
+                  Export
+                </button>
               </div>
-            </section>
-          </div>
-        </div>
+              <div className="flex items-center justify-between gap-4 px-[18px] py-4">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-[var(--soromi-text-dim)]">
+                    Delete workspace
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-[var(--soromi-text-faint)]">
+                    Removes it and stops its agents. This can't be undone.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={removeSpace}
+                  className="flex-none cursor-pointer appearance-none rounded-[9px] border-none bg-[var(--soromi-danger-soft)] px-[15px] py-[9px] font-bold text-[13px] text-[var(--soromi-danger-on)] hover:bg-[var(--soromi-danger-hover)]"
+                >
+                  Delete…
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
       </div>
-
-      {changed && (
-        <div className="flex h-[64px] flex-none items-center justify-between gap-4 border-[var(--soromi-border-subtle)] border-t bg-[var(--soromi-bg-app)] px-[26px]">
-          <span className="flex items-center gap-[9px] text-[13px] text-[var(--soromi-text-dim)]">
-            <span className="h-[7px] w-[7px] rounded-full bg-[var(--soromi-amber)]" />
-            Unsaved changes
-          </span>
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={discard}
-              className="cursor-pointer appearance-none rounded-[10px] border border-[var(--soromi-border-strong)] bg-transparent px-[18px] py-[10px] font-semibold text-[13.5px] text-[var(--soromi-text-dim)] transition-colors hover:border-[var(--soromi-text-ghost)]"
-            >
-              Discard
-            </button>
-            <button
-              type="button"
-              onClick={save}
-              className="cursor-pointer appearance-none rounded-[10px] border-none bg-[var(--soromi-accent)] px-[22px] py-[10px] font-bold text-[13.5px] text-[var(--soromi-accent-on)] hover:bg-[var(--soromi-accent-hover)]"
-            >
-              Save changes
-            </button>
-          </div>
-        </div>
-      )}
 
       <ConfirmDialog
         open={removeOpen}

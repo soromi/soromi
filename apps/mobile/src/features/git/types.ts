@@ -40,19 +40,6 @@ export type BranchProps = {
   onRefresh: () => void
 }
 
-/** One of a workspace's repositories, as it is offered. */
-export type RepoChoice = {
-  folder: string
-  label: string
-}
-
-export type RepoPickerProps = {
-  /** The one shown. */
-  folder: string
-  repos: string[]
-  onSelect: (folder: string) => void
-}
-
 export type SectionHeadingProps = {
   title: string
 }
@@ -90,10 +77,6 @@ export type GitConfig = {
     count: string
     /** What the refresh button does, for a screen reader. */
     refresh: string
-    /** What the workspace's root is called among its repositories. */
-    root: string
-    /** Over the repositories to pick from. */
-    pick: string
   }
   /** How long a refresh may show as running without an answer, in milliseconds. */
   refreshMs: number

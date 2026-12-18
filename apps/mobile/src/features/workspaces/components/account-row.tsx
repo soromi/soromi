@@ -44,7 +44,7 @@ export const AccountRow = (props: AccountRowProps) => {
   const handleRemove = useCallback(() => onRemove(agent, account), [onRemove, agent, account])
 
   const handleSignIn = useCallback(() => {
-    if (!configDir) return
+    if (configDir === null) return
     if (!going) LinkService.send({ type: 'start-sign-in', provider: agent, configDir })
     setSigningIn(true)
   }, [configDir, going, agent])
@@ -86,7 +86,7 @@ export const AccountRow = (props: AccountRowProps) => {
           onPress={handleRemove}
         />
       )}
-      {configDir && (
+      {configDir !== null && (
         <SignInSheet
           visible={signingIn}
           agent={agent}

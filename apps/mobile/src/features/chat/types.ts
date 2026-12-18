@@ -1,4 +1,12 @@
-import type { ChatRow, ToolDiffLine, ToolItem, ToolState } from '@soromi/core'
+import type {
+  AgentOption,
+  ChatRow,
+  ModelOption,
+  ProviderModels,
+  ToolDiffLine,
+  ToolItem,
+  ToolState,
+} from '@soromi/core'
 import type { ReactNode } from 'react'
 import type {
   ChatFile,
@@ -16,6 +24,10 @@ import type { IconName } from '@/components'
 
 //Type
 import type { Attachment } from '@/states/chat/chat.state.type'
+
+export type StreamingProps = {
+  session: string
+}
 
 export type RowProps = {
   /** One line of the conversation, as the desktop draws it too (see `buildRows` in `@soromi/core`). */
@@ -62,6 +74,16 @@ export type QueuedLineProps = {
   session: string
   turn: QueuedTurn
   enabled: boolean
+  onEdit: (turn: QueuedTurn) => void
+}
+
+export type QueueEditProps = {
+  session: string
+  /** The message being edited; `null` while none is. */
+  turn: QueuedTurn | null
+  /** It went out while it was being edited. */
+  gone: boolean
+  onClose: () => void
 }
 
 export type AgentLineProps = {
@@ -158,6 +180,8 @@ export type ApprovalProps = {
 
 export type ComposerProps = {
   session: string
+  /** The workspace it is in, once the computer has listed it. */
+  workspace: string
   /** A chat session takes messages; a terminal session can only be followed. */
   chat: boolean
   /** The agent is mid-turn: offer to stop it instead of sending. */
@@ -180,12 +204,24 @@ export type EmptyProps = {
   chat: boolean
 }
 
+export type ChatFieldProps = {
+  /** The workspace whose colour a new chat's field is in. */
+  workspace: string
+  /** The screen is the one in front: only then does it move. */
+  active: boolean
+}
+
+export type WorkingFieldProps = {
+  active: boolean
+}
+
 export type ResultImageProps = {
   file: ChatFile
 }
 
 export type ToolbarProps = {
   session: string
+  workspace: string
   /** Whether this phone can change anything: it is in control, and the link is up. */
   enabled: boolean
   working: boolean
@@ -196,10 +232,13 @@ export type ToolbarProps = {
   onStop: () => void
 }
 
-export type ModelPickerProps = {
+export type RunPickerProps = {
   session: string
+  workspace: string
   /** The provider the session runs, which decides the models on offer. */
   agent: string
+  /** The account the session runs under. */
+  account: string
   /** The session's model, or `null` for the provider's default. */
   model: string | null
   /** The session's reasoning effort, or `null` for the provider's default. */
@@ -207,17 +246,56 @@ export type ModelPickerProps = {
   enabled: boolean
 }
 
+export type RunAccountProps = {
+  agent: string
+  account: string
+  /** The workspace's other agents: going to one is a new conversation. */
+  agents: AgentOption[]
+  /** The agent has other accounts here to hand the conversation over to. */
+  handable: boolean
+  onAgent: (key: string) => void
+  onHandOver: () => void
+}
+
+export type RunModelsProps = {
+  session: string
+  models: ProviderModels
+  model: string | null
+  effort: string | null
+}
+
+export type EffortProps = {
+  models: ProviderModels
+  level: string
+  onPick: (level: string) => void
+}
+
+export type EffortStopProps = {
+  level: string
+  label: string
+  current: boolean
+  /** At or below the level in use, which is filled up to. */
+  reached: boolean
+  onPick: (level: string) => void
+}
+
+export type HandOverProps = {
+  visible: boolean
+  session: string
+  workspace: string
+  agent: string
+  account: string
+  /** The workspace's other accounts for the agent. */
+  options: AgentOption[]
+  onClose: () => void
+}
+
+/** A provider's models: the first few, and the rest, which fold away. */
+export type SplitModels = { featured: ModelOption[]; older: ModelOption[] }
+
 export type PermissionPickerProps = {
   session: string
   mode: PermissionMode
-  enabled: boolean
-}
-
-export type AgentPickerProps = {
-  session: string
-  agent: string
-  /** The account the session runs under. */
-  account: string
   enabled: boolean
 }
 
@@ -309,26 +387,49 @@ export type ChatConfig = {
     camera: Notice
     ok: string
   }
-  model: {
+  /** What a chat runs as: its account, model and effort. */
+  run: {
     title: string
+    /** Between what the chip says. */
+    separator: string
+    /** Under the account: what a tap on it shows. */
+    account: string
+    /** Under another agent: what going to it means. */
+    fresh: string
+    /** How many models show before the rest fold, and what unfolds them. */
+    featured: number
+    older: (count: number) => string
+    fewer: string
     effort: string
+    /** The room a stop of the effort ladder takes, in points. */
+    stop: number
     /** What stands for the provider's default model, which has no name of its own to send. */
     defaultKey: string
+    /** How long a sheet takes to leave: iOS shows no other over one still leaving. */
+    sheetDelayMs: number
+  }
+  /** Handing the conversation over to another account of the same agent. */
+  handOver: {
+    open: string
+    title: string
+    about: (agent: string, account: string) => string
+    to: string
+    chat: string
+    moves: { label: string; hint: (account: string) => string }
+    stays: { label: string; hint: (account: string) => string }
+    confirm: string
   }
   permission: {
     title: string
   }
   agent: {
-    title: string
-    /** Asked before switching: the conversation starts over, or carries on under another account. */
+    /** Asked before switching: the conversation starts over. */
     confirm: {
       title: string
       /** Before the agent's name. */
       lead: string
-      /** After it, when the conversation starts over. */
+      /** After it. */
       trail: string
-      /** After it, when it carries on. */
-      carry: string
       cancel: string
       confirm: string
     }
@@ -360,6 +461,8 @@ export type ChatConfig = {
     tokens: string
     /** How often the clock moves on, in milliseconds. */
     tickMs: number
+    /** How far the dots rise over the message box, in points. */
+    rise: number
   }
   tool: {
     /** The icon each kind of tool call is drawn with. */
@@ -392,6 +495,15 @@ export type ChatConfig = {
     attachments: string
     send: string
     remove: string
+    /** Editing one where it is, in a sheet. */
+    edit: string
+    editTitle: string
+    editHint: string
+    /** In the box while the whole of a long one is fetched. */
+    loading: string
+    /** When it went out while it was being edited. */
+    gone: string
+    save: string
   }
   agents: {
     /** After the count, for one agent and for more. */

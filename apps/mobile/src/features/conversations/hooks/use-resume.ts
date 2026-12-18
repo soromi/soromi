@@ -1,11 +1,11 @@
 import { openTabOf } from '@soromi/core'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback } from 'react'
 
 //Constants
 import { CONVERSATIONS } from '../constants/conversations'
 
-//Services
-import { LinkService } from '@/services/link'
+//Hooks
+import { useOpened } from '@/hooks/use-opened'
 
 //Type
 import type { PastConversation } from '@soromi/protocol'
@@ -15,20 +15,7 @@ import type { PastConversation } from '@soromi/protocol'
  * computer opens for it, with its history. `onOpened` is told which, once there is one to go to.
  */
 export const useResume = (workspace: string, onOpened: (session: string) => void) => {
-  // A conversation was asked to be resumed, and the session the computer opens for it is due.
-  const waiting = useRef(false)
-
-  // The computer says which session it opened to the device that asked, and to it alone.
-  useEffect(
-    () =>
-      LinkService.onMessage((message) => {
-        if (!waiting.current || message.type !== 'session-opened') return
-        if (message.workspace !== workspace) return
-        waiting.current = false
-        onOpened(message.session.id)
-      }),
-    [workspace, onOpened],
-  )
+  const ask = useOpened(workspace, onOpened)
 
   return useCallback(
     (conversation: PastConversation) => {
@@ -37,8 +24,7 @@ export const useResume = (workspace: string, onOpened: (session: string) => void
         onOpened(tab)
         return
       }
-      waiting.current = true
-      LinkService.send({
+      ask({
         type: 'resume-conversation',
         workspace,
         conversation: conversation.id,
@@ -47,6 +33,6 @@ export const useResume = (workspace: string, onOpened: (session: string) => void
         mode: CONVERSATIONS.mode,
       })
     },
-    [workspace, onOpened],
+    [workspace, onOpened, ask],
   )
 }

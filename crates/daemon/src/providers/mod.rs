@@ -32,8 +32,12 @@ pub enum ChatFrame {
     /// The agent no longer waits on an approval it asked for, by its id: the request was withdrawn
     /// (it was answered some other way, or the turn stopped).
     Withdrawn(String),
-    /// The provider's available slash commands (from its session-init frame).
-    Commands(Vec<SlashCommand>),
+    /// The provider's session-init frame: its available slash commands (`None` when it names
+    /// none), and the MCP servers it connected to, with how each stood and its tools.
+    Init {
+        commands: Option<Vec<SlashCommand>>,
+        servers: Vec<crate::integrations::SeenServer>,
+    },
     /// The provider's own conversation id, captured so a later turn/launch can resume it. (The
     /// per-line context size stays on `context_tokens`, since one frame can carry content *and* it.)
     SessionId(String),
@@ -107,6 +111,20 @@ pub enum UsageAuthState {
     None,
 }
 
+/// The model an agent starts with under a config dir when a session names none, in its own file:
+/// read and changed with the rest of the file kept as it is.
+pub trait SavedModel: Send + Sync {
+    /// The file it is kept in.
+    fn file(&self, config_dir: &Path) -> PathBuf;
+    /// Whether the agent takes `<file>.lock` when it writes the file.
+    fn locks(&self) -> bool {
+        false
+    }
+    /// The model the file names; `None` when it names none (the agent picks its own).
+    fn read(&self, text: &str) -> anyhow::Result<Option<String>>;
+    /// The file's text naming `model`, or none.
+    fn write(&self, text: &str, model: Option<&str>) -> anyhow::Result<String>;
+}
 /// A coding-agent provider (Claude, Codex, ...). Everything provider-specific lives behind this
 /// trait, so adding a provider is a new file here plus one registry entry, not edits scattered
 /// across the daemon (launch flags, login checks, event hooks, resume, and later usage).
@@ -125,8 +143,26 @@ pub trait Provider: Send + Sync {
     /// The config dir under `$HOME` when that env var is unset (e.g. `.claude`).
     fn default_config_dir(&self) -> &'static str;
 
+    /// Where, under `$HOME`, the credential file is when the env var is unset: its config dir, for
+    /// most.
+    fn default_credential_dir(&self) -> &'static str {
+        self.default_config_dir()
+    }
+
     /// The credential file (relative to the config dir) that marks a logged-in dir.
     fn credential_file(&self) -> &'static str;
+
+    /// How the agent keeps its MCP servers ("integrations") per config dir, so per account; `None`
+    /// for an agent Soromi does not manage them for yet.
+    fn mcp(&self) -> Option<&'static dyn crate::integrations::McpConfig> {
+        None
+    }
+
+    /// Where the agent keeps, per config dir (so per account), the model it starts with when a
+    /// session names none; `None` for an agent Soromi doesn't set it for.
+    fn saved_model(&self) -> Option<&'static dyn SavedModel> {
+        None
+    }
 
     /// An optional top-level JSON key in that file that must exist and be non-null (an account).
     /// `None` means the file existing is enough.
@@ -360,9 +396,6 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    /// The messages that change the model + reasoning effort live in the headless chat (Claude sends
-    /// `/model <alias>` and `/effort <level>` as user messages). Provider-specific syntax; the session
-    /// writes each verbatim. Default: the provider can't switch model live, so nothing is sent.
     /// The composer's model picker for this provider (models + reasoning-effort ladder), or `None`
     /// to hide the picker. Each provider owns its own model names, ids, effort tokens, and context
     /// windows — the GUI holds none of that.
@@ -370,7 +403,14 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    fn model_commands(&self, _model: Option<&str>, _effort: Option<&str>) -> Vec<String> {
+    /// The control requests that change the model + reasoning effort of a running headless chat,
+    /// for this chat alone: what the account starts new sessions with is left as it is. `None`
+    /// goes back to that. Default: the provider can't switch model live, so nothing is sent.
+    fn model_controls(
+        &self,
+        _model: Option<&str>,
+        _effort: Option<&str>,
+    ) -> Vec<serde_json::Value> {
         Vec::new()
     }
 
@@ -399,6 +439,24 @@ pub trait Provider: Send + Sync {
     /// chat parsing lives; the daemon session just pumps the frames. Default: nothing surfaced.
     fn parse_chat_frame(&self, _line: &str) -> ChatFrame {
         ChatFrame::Ignore
+    }
+
+    /// Everything one line of the headless chat output says, read once: what the session takes
+    /// from every line ([`Provider::context_tokens`], [`Provider::task_signals`] and
+    /// [`Provider::parse_chat_frame`]). A provider whose lines are costly to read (a tool's whole
+    /// output on one) reads the line a single time for all three. Default: each on its own.
+    fn read_chat_line(&self, line: &str) -> ChatLine {
+        ChatLine {
+            context: self.context_tokens(line),
+            tasks: self.task_signals(line),
+            frame: self.parse_chat_frame(line),
+        }
+    }
+
+    /// One transcript line's chat events with what it says of background agents
+    /// ([`Provider::parse_transcript_line`] and [`Provider::task_signals`]), read once.
+    fn read_transcript_line(&self, line: &str) -> (Vec<ChatEvent>, Vec<TaskSignal>) {
+        (self.parse_transcript_line(line), self.task_signals(line))
     }
 
     /// For a provider whose chat runs **one process per turn** (Codex's `codex exec`), the command
@@ -444,6 +502,32 @@ const PROVIDERS: &[&dyn Provider] = &[&claude::Claude, &codex::Codex, &grok::Gro
 /// The provider for a key or command basename, if known.
 pub fn provider(key: &str) -> Option<&'static dyn Provider> {
     PROVIDERS.iter().copied().find(|p| p.key() == key)
+}
+
+/// Every provider's key.
+pub fn keys() -> impl Iterator<Item = &'static str> {
+    PROVIDERS.iter().map(|provider| provider.key())
+}
+
+/// The config dir a provider's agent runs with under `env` (a session's launch environment, or
+/// the daemon's own when `None`): its config env var there, else `~/<default>`.
+pub fn config_dir_of(provider: &dyn Provider, env: Option<&[(String, String)]>) -> PathBuf {
+    let var = provider.config_env_var();
+    let from_env = match env {
+        Some(env) => env
+            .iter()
+            .find(|(key, _)| key == var)
+            .map(|(_, value)| value.clone()),
+        None => std::env::var(var).ok(),
+    };
+    from_env
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::home_dir()
+                .unwrap_or_default()
+                .join(provider.default_config_dir())
+        })
 }
 
 /// Builds one `ModelOption` for a provider's catalog (`value` = launch id/alias; `None` = default).
@@ -504,7 +588,26 @@ pub struct FoundModel {
     pub context_limit: Option<u32>,
 }
 
+/// What one line of a provider's headless chat output says (see [`Provider::read_chat_line`]).
+pub struct ChatLine {
+    /// The context meter's new reading, if the line carries one.
+    pub context: Option<Option<u32>>,
+    /// What it says of agents in the background.
+    pub tasks: Vec<TaskSignal>,
+    pub frame: ChatFrame,
+}
+
 /// Every provider Soromi knows.
 pub fn all() -> impl Iterator<Item = &'static dyn Provider> {
     PROVIDERS.iter().copied()
+}
+
+/// Writes an agent's config file, unless it already says exactly this: installing hooks happens on
+/// every session start, and nearly always finds them in place. Written where the file is, not
+/// swapped in beside it, so a file that is a link to one kept elsewhere stays a link.
+pub(crate) fn write_config(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    if std::fs::read_to_string(path).is_ok_and(|current| current == contents) {
+        return Ok(());
+    }
+    std::fs::write(path, contents)
 }

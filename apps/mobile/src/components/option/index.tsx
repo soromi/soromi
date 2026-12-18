@@ -54,6 +54,7 @@ export const Option = ({ selected = false, ...props }: Props) => {
           </Text>
         )}
       </View>
+      {props.chevron && <Icon name={`chevron-${props.chevron}`} size={16} />}
       {selected && <Icon name="check" size={18} tone="action" />}
     </Pressable>
   )

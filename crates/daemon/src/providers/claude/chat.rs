@@ -14,38 +14,49 @@ use crate::providers::{ChatFrame, Provider};
 /// `stream_event` carries token deltas; `control_request/can_use_tool` is a tool approval; the init
 /// frame lists slash commands. Everything else is ignored (unknown frame types are safe).
 pub fn parse_chat_frame(claude: &super::Claude, line: &str) -> ChatFrame {
-    let Ok(value) = serde_json::from_str::<Value>(line) else {
-        return ChatFrame::Ignore;
-    };
+    match serde_json::from_str::<Value>(line) {
+        Ok(value) => frame_of(claude, &value),
+        Err(_) => ChatFrame::Ignore,
+    }
+}
+
+/// [`parse_chat_frame`], of a frame already read.
+pub fn frame_of(claude: &super::Claude, value: &Value) -> ChatFrame {
     match value.get("type").and_then(Value::as_str) {
         Some("assistant") | Some("user") => {
-            let events = transcript::parse_line(line);
+            // The frame is already read: these are the largest ones, and not to be read twice.
+            let events = transcript::parse_value(value, false);
             if events.is_empty() {
                 ChatFrame::Ignore
             } else {
                 ChatFrame::Events(events)
             }
         }
-        // The opening frame lists the available slash commands (the `/` menu's capability signal).
+        // The opening frame lists the available slash commands (the `/` menu's capability signal)
+        // and the MCP servers it connected to, each tool of theirs named `mcp__<server>__<tool>`.
         Some("system") if value.get("subtype").and_then(Value::as_str) == Some("init") => {
-            match value.get("slash_commands").and_then(Value::as_array) {
-                Some(list) => {
+            let commands = value
+                .get("slash_commands")
+                .and_then(Value::as_array)
+                .map(|list| {
                     let cwd = value
                         .get("cwd")
                         .and_then(Value::as_str)
                         .map(std::path::PathBuf::from)
                         .unwrap_or_default();
-                    ChatFrame::Commands(
-                        list.iter()
-                            .filter_map(|v| v.as_str())
-                            .map(|name| soromi_protocol::SlashCommand {
-                                description: claude.describe_command(name, &cwd),
-                                name: name.to_string(),
-                            })
-                            .collect(),
-                    )
-                }
-                None => ChatFrame::Ignore,
+                    list.iter()
+                        .filter_map(|v| v.as_str())
+                        .map(|name| soromi_protocol::SlashCommand {
+                            description: claude.describe_command(name, &cwd),
+                            name: name.to_string(),
+                        })
+                        .collect()
+                });
+            let servers = mcp_servers(value);
+            if commands.is_none() && servers.is_empty() {
+                ChatFrame::Ignore
+            } else {
+                ChatFrame::Init { commands, servers }
             }
         }
         // Compaction ran (auto when the window filled, or from `/compact`) — surface a notice.
@@ -164,7 +175,11 @@ fn build_approval(
 /// prompt + cached tokens; `Some(None)` a `compact_boundary` that freed the window (reset until the
 /// next turn reports the new size); `None` the frame carries nothing for the meter.
 pub fn context_tokens(line: &str) -> Option<Option<u32>> {
-    let value: Value = serde_json::from_str(line).ok()?;
+    context_tokens_of(&serde_json::from_str(line).ok()?)
+}
+
+/// [`context_tokens`], of a frame already read.
+pub fn context_tokens_of(value: &Value) -> Option<Option<u32>> {
     match value.get("type").and_then(Value::as_str) {
         Some("assistant") => {
             let usage = value.pointer("/message/usage")?;
@@ -213,4 +228,55 @@ fn base64_text(data: &str) -> Option<String> {
         .decode(data)
         .ok()?;
     String::from_utf8(bytes).ok()
+}
+
+/// The MCP servers an init frame names (`mcp_servers: [{ name, status }]`), each with those of
+/// the frame's `tools` that are its (`mcp__<server>__…`). Its `status` is `connected`, `failed`,
+/// `needs-auth` or `pending`.
+fn mcp_servers(value: &Value) -> Vec<crate::integrations::SeenServer> {
+    use soromi_protocol::IntegrationStatus;
+    let tools: Vec<&str> = value
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    value
+        .get("mcp_servers")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|server| {
+                    let name = server.get("name")?.as_str()?.to_string();
+                    let status = match server.get("status").and_then(Value::as_str) {
+                        Some("connected") => IntegrationStatus::Connected,
+                        Some("failed") => IntegrationStatus::Failed,
+                        Some("needs-auth") | Some("needs_auth") => IntegrationStatus::NeedsLogin,
+                        _ => IntegrationStatus::Unknown,
+                    };
+                    // Claude spells a server's name in its tools with only these kept.
+                    let plain: String = name
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || "_-".contains(c) {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect();
+                    let prefix = format!("mcp__{plain}__");
+                    let tools = tools
+                        .iter()
+                        .filter_map(|tool| tool.strip_prefix(&prefix))
+                        .map(str::to_string)
+                        .collect();
+                    Some(crate::integrations::SeenServer {
+                        name,
+                        status,
+                        tools,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }

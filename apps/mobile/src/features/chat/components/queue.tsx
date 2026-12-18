@@ -1,3 +1,4 @@
+import { useCallback, useState } from 'react'
 import { View } from 'react-native'
 
 //Components
@@ -7,12 +8,14 @@ import { Icon, Text } from '@/components'
 import { defineStyles, useThemedStyles } from '@/config/theme'
 
 //Components
+import { QueueEdit } from './queue-edit'
 import { QueuedLine } from './queued-line'
 
 //Helpers
 import { getQueueLabel } from '../helpers'
 
 //Type
+import type { QueuedTurn } from '@soromi/protocol'
 import type { QueueProps } from '../types'
 
 /**
@@ -24,20 +27,35 @@ export const Queue = (props: QueueProps) => {
   const styles = useThemedStyles(makeStyles)
   const queued = props.queued
   const count = queued?.length ?? 0
+  // The one being edited, kept while its sheet is open even if it goes out meanwhile.
+  const [editing, setEditing] = useState<QueuedTurn | null>(null)
+  const gone = editing !== null && !queued?.some((turn) => turn.id === editing.id)
 
-  if (!queued || count === 0) return null
+  const handleEdit = useCallback((turn: QueuedTurn) => setEditing(turn), [])
+  const handleClose = useCallback(() => setEditing(null), [])
+
+  if (count === 0 && !editing) return null
 
   return (
     <View style={styles.root}>
-      <View style={styles.title}>
-        <Icon name="clock" size={14} tone="muted" />
-        <Text variant="caption" tone="muted" style={styles.label}>
-          {getQueueLabel(count, props.paused)}
-        </Text>
-      </View>
-      {queued.map((turn) => (
-        <QueuedLine key={turn.id} session={props.session} turn={turn} enabled={props.enabled} />
+      {count > 0 && (
+        <View style={styles.title}>
+          <Icon name="clock" size={14} tone="muted" />
+          <Text variant="caption" tone="muted" style={styles.label}>
+            {getQueueLabel(count, props.paused)}
+          </Text>
+        </View>
+      )}
+      {queued?.map((turn) => (
+        <QueuedLine
+          key={turn.id}
+          session={props.session}
+          turn={turn}
+          enabled={props.enabled}
+          onEdit={handleEdit}
+        />
       ))}
+      <QueueEdit session={props.session} turn={editing} gone={gone} onClose={handleClose} />
     </View>
   )
 }

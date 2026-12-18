@@ -33,6 +33,10 @@ export interface NewWorkspace {
   folders: string[]
   agent: string
   account: string
+  /** Every agent it is set up with and the account each runs under; left out, `agent` alone. */
+  accounts?: AgentAccount[]
+  /** Its color, `#rrggbb`. */
+  color?: string
 }
 
 /**
@@ -50,6 +54,8 @@ export function createSpaceMessage(form: NewWorkspace): ClientMessage | null {
     agent: form.agent.trim() || SETUP_AGENTS[0],
     account: form.account.trim() || DEFAULT_ACCOUNT,
     folders: whole ? undefined : folders,
+    accounts: form.accounts,
+    color: form.color,
   }
 }
 

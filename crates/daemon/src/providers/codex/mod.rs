@@ -1,5 +1,5 @@
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use soromi_protocol::{AgentUsage, PermissionMode, ProviderModels, Status};
 
@@ -8,8 +8,11 @@ use super::{ChatFrame, Provider, UsageAuthState};
 
 mod chat;
 mod hooks;
+mod mcp;
 mod models;
+mod saved_model;
 mod status;
+mod transcript;
 mod usage;
 
 /// OpenAI's Codex CLI.
@@ -53,8 +56,9 @@ impl Provider for Codex {
     }
 
     fn model_catalog(&self) -> Option<ProviderModels> {
-        // Codex applies the model per turn via `-m <slug>`; `None` (the GUI's "Default") is resolved
-        // to GPT-6 Astra in `turn_command`. 272k is Codex's real default `context_window` for these
+        // Codex applies the model per turn via `-m <slug>`; `None` (the GUI's "Default") names none,
+        // so Codex starts with the account's own default (`model` in its config.toml), else its
+        // built-in one. 272k is Codex's real default `context_window` for these
         // models (max_context_window 872k is the opt-in extended context); it sizes the meter.
         const CODEX_CONTEXT: u32 = 272_000;
         Some(ProviderModels {
@@ -107,6 +111,14 @@ impl Provider for Codex {
         "CODEX_HOME"
     }
 
+    fn mcp(&self) -> Option<&'static dyn crate::integrations::McpConfig> {
+        Some(&mcp::CodexMcp)
+    }
+
+    fn saved_model(&self) -> Option<&'static dyn super::SavedModel> {
+        Some(&saved_model::CodexSavedModel)
+    }
+
     fn default_config_dir(&self) -> &'static str {
         ".codex"
     }
@@ -126,6 +138,28 @@ impl Provider for Codex {
 
     fn skill_dirs(&self) -> Option<(&'static str, &'static str)> {
         Some((".codex", "prompts"))
+    }
+
+    // Codex files a conversation by its id, not by the folder it was had in: `cwd` only matters
+    // to which conversations a folder lists.
+    fn transcript_path(&self, config_dir: &Path, _cwd: &str, id: &str) -> Option<PathBuf> {
+        transcript::find(config_dir, id)
+    }
+
+    fn conversations(&self, config_dir: &Path, cwd: &str) -> Vec<super::Conversation> {
+        transcript::list(config_dir, cwd)
+    }
+
+    fn conversation(&self, config_dir: &Path, cwd: &str, id: &str) -> Option<super::Conversation> {
+        transcript::conversation(config_dir, cwd, id)
+    }
+
+    fn conversation_mentions(&self, path: &Path, query: &regex::bytes::Regex) -> bool {
+        transcript::mentions(path, query)
+    }
+
+    fn parse_transcript_line(&self, line: &str) -> Vec<soromi_protocol::ChatEvent> {
+        transcript::parse_line(line)
     }
 
     fn install_hooks(&self, config_dir: &Path) -> io::Result<()> {
@@ -169,6 +203,21 @@ impl Provider for Codex {
 
     fn context_tokens(&self, line: &str) -> Option<Option<u32>> {
         chat::context_tokens(line)
+    }
+
+    fn read_chat_line(&self, line: &str) -> super::ChatLine {
+        match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(value) => super::ChatLine {
+                context: chat::context_tokens_of(&value),
+                tasks: Vec::new(),
+                frame: chat::frame_of(&value),
+            },
+            Err(_) => super::ChatLine {
+                context: None,
+                tasks: Vec::new(),
+                frame: ChatFrame::Ignore,
+            },
+        }
     }
 
     // Codex writes a "rollout" JSONL transcript, but its schema differs from Claude's and Soromi

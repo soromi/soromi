@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react'
-import { Pressable } from 'react-native'
+import { Pressable, View } from 'react-native'
 
 //Components
 import { Icon } from '@/components'
@@ -41,6 +41,7 @@ export const PanelTab = (props: TabProps) => {
       onPress={handlePress}
     >
       <Icon name={props.option.icon} size={18} tone={active ? 'action' : 'muted'} />
+      {props.marked && <View style={styles.mark} />}
     </Pressable>
   )
 }
@@ -54,5 +55,14 @@ const makeStyles = defineStyles((theme) => ({
     borderRadius: theme.borderRadius.md,
   },
   active: { backgroundColor: theme.surface.active },
+  mark: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    width: 7,
+    height: 7,
+    borderRadius: theme.borderRadius.round,
+    backgroundColor: theme.surface.action,
+  },
   pressed: { backgroundColor: theme.surface.raised },
 }))

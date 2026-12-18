@@ -7,9 +7,8 @@ import { IconButton } from '@/components'
 import { defineStyles, useThemedStyles } from '@/config/theme'
 
 //Components
-import { AgentPicker } from './agent-picker'
-import { ModelPicker } from './model-picker'
 import { PermissionPicker } from './permission-picker'
+import { RunPicker } from './run-picker'
 
 //Constants
 import { CHAT } from '../constants/chat'
@@ -21,8 +20,8 @@ import { useDaemonSession } from '@/states/daemon/daemon.state.hook'
 import type { ToolbarProps } from '../types'
 
 /**
- * Under the message box: what goes with the message and how the agent runs it (pictures, model,
- * permissions, account) on one side, and sending or stopping on the other. The first group
+ * Under the message box: what goes with the message and how the agent runs it (pictures, what it
+ * runs as, permissions) on one side, and sending or stopping on the other. The first group
  * scrolls sideways, so nothing is cut off on a narrow phone.
  */
 export const Toolbar = (props: ToolbarProps) => {
@@ -46,9 +45,11 @@ export const Toolbar = (props: ToolbarProps) => {
         />
         {session && (
           <>
-            <ModelPicker
+            <RunPicker
               session={session.id}
+              workspace={props.workspace}
               agent={session.agent}
+              account={session.account}
               model={session.model ?? null}
               effort={session.effort ?? null}
               enabled={props.enabled}
@@ -56,12 +57,6 @@ export const Toolbar = (props: ToolbarProps) => {
             <PermissionPicker
               session={session.id}
               mode={session.permissionMode}
-              enabled={props.enabled}
-            />
-            <AgentPicker
-              session={session.id}
-              agent={session.agent}
-              account={session.account}
               enabled={props.enabled}
             />
           </>

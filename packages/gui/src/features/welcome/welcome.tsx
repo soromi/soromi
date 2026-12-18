@@ -1,170 +1,286 @@
-import { useEffect, useMemo, useState } from 'react'
+import { type DragEvent, type ReactNode, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 //Packages
-import { useClientStore, useTransport } from '@soromi/client'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, cn } from '@soromi/ui'
+import {
+  WORKSPACE_COLORS,
+  agentLabel,
+  basename,
+  createSpaceMessage,
+  freeColor,
+  isSignedIn,
+  loginsToCheck,
+  newAgentAccounts,
+  newAgentRows,
+  newWorkspaceLacks,
+  tint,
+  useClientStore,
+  useTransport,
+  withNewAgent,
+  workspaceInitials,
+} from '@soromi/client'
+import type { NewAgents } from '@soromi/client'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  ProviderIcon,
+  Switch,
+  cn,
+} from '@soromi/ui'
 
 //Store
 import { useAppStore } from '@/stores/app-store'
 
 //Utils
-import { pickFolder } from '@/lib/host'
-import { basename, deriveRootAndFolders } from '@soromi/client'
+import { droppedFolders, pickFolder, takesDrops } from '@/lib/host'
 
 //Constants
 import { isDesktop } from '@/config'
-import { PROVIDERS } from '@/config/providers'
+
+//Icons
+import CheckSvg from '@/assets/icons/check.svg?react'
+import PlusSvg from '@/assets/icons/plus.svg?react'
 
 //Components
 import { Ambient } from '@/shared/ambient'
-import { OverlayShell } from '@/shared/overlay-shell'
-import { ProviderIcon } from '@/shared/provider-icon'
 import { SoromiMark } from '@/shared/soromi-mark'
+import { OverlayShell } from '@/shared/overlay-shell'
+import { AccountTile, Chevron, GroupLabel } from '@/features/settings/layout'
 
-//Types
-import type { ReactNode } from 'react'
+const CARD = 'overflow-hidden rounded-[12px] border border-[var(--soromi-border)]'
+const PANEL =
+  'rounded-[12px] border border-[var(--soromi-border-panel)] bg-[var(--soromi-bg-terminal)]'
 
-/** A field's label. */
-const LABEL = 'font-medium text-[12.5px] text-[var(--soromi-text-dim)]'
-/** A text input field. */
-const FIELD =
-  'h-9 w-full rounded-[8px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-field)] px-3 text-[13px] text-[var(--soromi-text)] outline-none transition-colors placeholder:text-[var(--soromi-text-ghost)] focus:border-[var(--soromi-accent)]'
-/** A dropdown trigger, matched to the fields. */
-const TRIGGER =
-  'h-9 rounded-[8px] border-[var(--soromi-border)] bg-[var(--soromi-bg-field)] px-3 text-[13px]'
-
-const FolderIcon = ({ size = 16 }: { size?: number }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.8"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-  </svg>
-)
-
-/** The create-space form: pick work folders, choose an agent and account. */
-function CreateSpaceForm() {
+/** A new workspace as it is put together, and what it still lacks. */
+function useNewWorkspace() {
   const transport = useTransport()
-  const { error, setError, openSettings } = useAppStore(
-    useShallow((s) => ({ error: s.error, setError: s.setError, openSettings: s.openSettings })),
+  const { error, setError, openSettingsAt } = useAppStore(
+    useShallow((s) => ({
+      error: s.error,
+      setError: s.setError,
+      openSettingsAt: s.openSettingsAt,
+    })),
   )
-  const accounts = useClientStore((s) => s.accounts)
-  const [folderInputs, setFolderInputs] = useState<string[]>([''])
+  const profiles = useClientStore((s) => s.accounts)
+  const workspaces = useClientStore((s) => s.workspaces)
+  const status = useClientStore((s) => s.providerStatus)
   const [name, setName] = useState('')
-  const [agent, setAgent] = useState('claude')
-  const [account, setAccount] = useState('personal')
+  const [picked, setColor] = useState<string | null>(null)
+  const [folders, setFolders] = useState<string[]>([])
+  const [agents, setAgents] = useState<NewAgents>({})
 
   useEffect(() => {
     transport.send({ type: 'list-accounts' })
   }, [transport])
-
-  const { root, folders } = useMemo(() => deriveRootAndFolders(folderInputs), [folderInputs])
-
-  // Only accounts with a login configured for the chosen agent's provider, plus `personal`.
-  const accountOptions = useMemo(
-    () => [
-      ...new Set(['personal', ...accounts.filter((a) => agent in a.providers).map((a) => a.name)]),
-    ],
-    [accounts, agent],
+  const logins = JSON.stringify(
+    loginsToCheck(profiles).map(({ agent, configDir }) => [agent, configDir]),
   )
+  useEffect(() => {
+    for (const [provider, configDir] of JSON.parse(logins) as [string, string][]) {
+      transport.send({ type: 'check-provider', provider, configDir })
+    }
+  }, [transport, logins])
 
-  const updateFolder = (index: number, value: string) =>
-    setFolderInputs((rows) => rows.map((row, i) => (i === index ? value : row)))
-  const addFolder = () => setFolderInputs((rows) => [...rows, ''])
-  const removeFolder = (index: number) =>
-    setFolderInputs((rows) => (rows.length > 1 ? rows.filter((_, i) => i !== index) : ['']))
+  // A color no other workspace has, until one is picked.
+  const color = picked ?? freeColor(workspaces)
+  const signedIn = (agent: string, account: string) => isSignedIn(profiles, status, agent, account)
+  const listed = newAgentRows(profiles, status, agents)
+  const setAgent = (agent: string, change: { on?: boolean; account?: string }) =>
+    setAgents((now) => withNewAgent(listed, now, agent, change))
+  const on = newAgentAccounts(listed)
+  const title = name.trim()
+  const lacks = newWorkspaceLacks({ name, folders, accounts: on }, workspaces)
 
-  const pickFolderAt = async (index: number) => {
-    const selected = await pickFolder('Pick a work folder')
-    if (selected) updateFolder(index, selected)
+  const addFolders = (paths: string[]) => {
+    const clean = paths.map((path) => path.trim()).filter(Boolean)
+    setFolders((now) => [...new Set([...now, ...clean])])
+    // Named after its first folder until it is named.
+    const [firstPath] = clean
+    if (!title && folders.length === 0 && firstPath) setName(basename(firstPath))
   }
-
   const create = () => {
-    if (!root) return
+    const [lead] = on
+    if (lacks || !lead) return
     setError(null)
-    const isWhole = folders.length === 1 && folders[0] === '.'
-    transport.send({
-      type: 'create-space',
-      name: name.trim() || basename(root),
-      root,
-      agent: agent.trim() || 'claude',
-      account: account.trim() || 'personal',
-      folders: isWhole ? undefined : folders,
+    const message = createSpaceMessage({
+      name: title,
+      folders,
+      agent: lead.agent,
+      account: lead.id,
+      accounts: on,
+      color,
     })
+    if (message) transport.send(message)
   }
-
-  const importFile = () => {
-    if (!root) return
+  const importFile = async () => {
+    const dir = isDesktop
+      ? await pickFolder('Pick the folder with the soromi.space.json')
+      : folders[0]
+    if (!dir) return
     setError(null)
-    transport.send({ type: 'open-workspace', dir: root })
+    transport.send({ type: 'open-workspace', dir })
   }
 
-  const agentLabel = PROVIDERS.find((p) => p.value === agent)?.label ?? agent
+  return {
+    error,
+    name,
+    setName,
+    color,
+    setColor,
+    folders,
+    addFolders,
+    removeFolder: (path: string) => setFolders((now) => now.filter((one) => one !== path)),
+    agents: listed,
+    setAgent,
+    signedIn,
+    newAccount: (agent: string) => openSettingsAt({ section: 'accounts', addAccount: agent }),
+    names: workspaces.map((workspace) => workspace.name),
+    lacks,
+    create,
+    importFile,
+    canImport: isDesktop || folders.length > 0,
+  }
+}
 
+type NewWorkspace = ReturnType<typeof useNewWorkspace>
+
+function Fields({ space }: { space: NewWorkspace }) {
+  const title = space.name.trim()
   return (
-    <div className="flex w-full flex-col gap-5">
-      <div className="flex flex-col gap-1.5">
-        <label className={LABEL} htmlFor="ws-name">
-          Name
-        </label>
-        <input
-          id="ws-name"
-          className={FIELD}
-          placeholder={root ? basename(root) : 'workspace name'}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
+    <div className="flex flex-col gap-9">
+      <div className="flex flex-col gap-3">
+        <GroupLabel>Name</GroupLabel>
+        <div className="flex items-center gap-3">
+          <span
+            aria-hidden
+            className="flex h-[42px] w-[42px] flex-none items-center justify-center rounded-[11px] font-semibold text-[14px]"
+            style={{ background: tint(space.color, 20), color: space.color }}
+          >
+            {title ? workspaceInitials(title, space.names) : '?'}
+          </span>
+          <input
+            value={space.name}
+            onChange={(event) => space.setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') space.create()
+            }}
+            aria-label="Workspace name"
+            placeholder="e.g. Bookr - Paywall"
+            className="h-[42px] min-w-0 flex-1 rounded-[10px] border border-[var(--soromi-border)] bg-transparent px-3.5 text-[14.5px] text-[var(--soromi-text)] outline-none placeholder:text-[var(--soromi-text-ghost)] focus:border-[var(--soromi-accent)]"
+          />
+        </div>
+        <div className="flex gap-2 pl-[54px]">
+          {WORKSPACE_COLORS.map(({ hex, label }) => (
+            <button
+              key={hex}
+              type="button"
+              aria-pressed={space.color === hex}
+              aria-label={label}
+              title={label}
+              onClick={() => space.setColor(hex)}
+              className="h-5 w-5 cursor-pointer appearance-none rounded-full border-none p-0 transition-transform hover:scale-[1.08]"
+              style={{
+                background: hex,
+                boxShadow:
+                  space.color === hex
+                    ? `0 0 0 2px var(--soromi-bg-terminal), 0 0 0 4px ${hex}`
+                    : undefined,
+              }}
+            />
+          ))}
+        </div>
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <span className={LABEL}>Folders</span>
-        {folderInputs.map((folder, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional and stable.
-          <div key={index} className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <span className="-translate-y-1/2 absolute top-1/2 left-[11px] text-[var(--soromi-text-faint)]">
-                <FolderIcon size={14} />
-              </span>
-              <input
-                className={cn(
-                  FIELD,
-                  'pl-[32px] text-[12.5px] [font-family:var(--soromi-font-mono)]',
-                )}
-                placeholder="/path/to/folder"
-                value={folder}
-                onChange={(event) => updateFolder(index, event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') create()
-                }}
-              />
-            </div>
-            {isDesktop && (
+      <Folders space={space} />
+
+      <div className="flex flex-col gap-3">
+        <GroupLabel>Agents</GroupLabel>
+        <div className={cn(CARD, 'divide-y divide-[var(--soromi-border-subtle)]')}>
+          {space.agents.map((row) => (
+            <AgentRow key={row.agent} row={row} space={space} />
+          ))}
+        </div>
+        <p className="m-0 px-1 text-[13px] text-[var(--soromi-text-muted)]">
+          Integrations come with the account. You can add more agents or accounts later in workspace
+          settings.
+        </p>
+      </div>
+
+      {space.error && (
+        <div
+          role="alert"
+          className="rounded-[10px] bg-[color-mix(in_srgb,var(--soromi-danger)_14%,transparent)] px-3.5 py-2.5 text-[12.5px] text-[var(--soromi-danger)]"
+        >
+          {space.error}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The folders it is made of: picked, dropped here, or (where neither can be) written. */
+function Folders({ space }: { space: NewWorkspace }) {
+  const [over, setOver] = useState(false)
+  const [written, setWritten] = useState('')
+  const add = async () => {
+    const path = await pickFolder('Pick a work folder')
+    if (path) space.addFolders([path])
+  }
+  const write = () => {
+    if (!written.trim()) return
+    space.addFolders([written])
+    setWritten('')
+  }
+  const drop = takesDrops
+    ? {
+        onDragOver: (event: DragEvent) => {
+          event.preventDefault()
+          setOver(true)
+        },
+        onDragLeave: () => setOver(false),
+        onDrop: (event: DragEvent) => {
+          event.preventDefault()
+          setOver(false)
+          space.addFolders(droppedFolders(event.dataTransfer))
+        },
+      }
+    : {}
+  return (
+    <div className="flex flex-col gap-3">
+      <GroupLabel>Folders</GroupLabel>
+      <div
+        {...drop}
+        className={cn(
+          CARD,
+          'divide-y divide-[var(--soromi-border-subtle)] transition-colors',
+          over && 'border-[var(--soromi-accent)]',
+        )}
+      >
+        {space.folders.map((path) => {
+          const name = basename(path)
+          const parent = path
+            .slice(0, path.length - name.length)
+            .replace(/^\/(Users|home)\/[^/]+/, '~')
+          return (
+            <div key={path} className="flex items-center gap-3 px-4 py-3">
+              <FolderIcon />
+              <div className="min-w-0 flex-1 leading-[1.4]" title={path}>
+                <div className="truncate text-[14px] text-[var(--soromi-text)]">{name}</div>
+                <div className="truncate text-[12px] text-[var(--soromi-text-muted)] [font-family:var(--soromi-font-mono)]">
+                  {parent}
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => pickFolderAt(index)}
-                className="h-9 flex-none cursor-pointer appearance-none rounded-[8px] border border-[var(--soromi-border)] bg-transparent px-3.5 font-medium text-[12.5px] text-[var(--soromi-text-dim)] transition-colors hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text)]"
-              >
-                Pick
-              </button>
-            )}
-            {folderInputs.length > 1 && (
-              <button
-                type="button"
-                aria-label="Remove folder"
-                onClick={() => removeFolder(index)}
-                className="flex h-9 w-[28px] flex-none cursor-pointer appearance-none items-center justify-center rounded-lg border-none bg-transparent text-[var(--soromi-text-faint)] transition-colors hover:text-[var(--soromi-text-dim)]"
+                onClick={() => space.removeFolder(path)}
+                aria-label={`Remove ${name}`}
+                className="flex h-7 w-7 flex-none cursor-pointer appearance-none items-center justify-center rounded-[7px] border-none bg-transparent text-[var(--soromi-text-faint)] hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text)]"
               >
                 <svg
-                  width="15"
-                  height="15"
+                  width="13"
+                  height="13"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -175,13 +291,223 @@ function CreateSpaceForm() {
                   <path d="M6 6l12 12M18 6L6 18" />
                 </svg>
               </button>
+            </div>
+          )
+        })}
+        {isDesktop ? (
+          <button
+            type="button"
+            onClick={add}
+            className="flex w-full cursor-pointer appearance-none items-center gap-3 border-none bg-transparent px-4 py-3 text-left text-[14px] text-[var(--soromi-text)] hover:bg-[var(--soromi-bg-hover)]"
+          >
+            <PlusSvg width={13} height={13} />
+            Add folder
+            {takesDrops && (
+              <span className="ml-auto text-[13px] text-[var(--soromi-text-faint)]">
+                or drop folders here
+              </span>
             )}
-          </div>
-        ))}
+          </button>
+        ) : (
+          <form
+            className="flex items-center gap-3 px-4 py-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              write()
+            }}
+          >
+            <PlusSvg width={13} height={13} className="flex-none" />
+            <input
+              value={written}
+              onChange={(event) => setWritten(event.target.value)}
+              aria-label="Folder"
+              placeholder="/path/to/folder"
+              spellCheck={false}
+              className="h-8 min-w-0 flex-1 border-none bg-transparent text-[13px] text-[var(--soromi-text)] outline-none placeholder:text-[var(--soromi-text-ghost)] [font-family:var(--soromi-font-mono)]"
+            />
+            <button type="submit" className={BUTTON} disabled={!written.trim()}>
+              Add
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** An agent: whether the workspace has it, and the account it runs under there. */
+function AgentRow({ row, space }: { row: NewWorkspace['agents'][number]; space: NewWorkspace }) {
+  const label = agentLabel(row.agent)
+  return (
+    <div className="flex min-h-[48px] items-center gap-3 px-4 py-2">
+      <span className={cn('flex flex-1 items-center gap-3', !row.on && 'opacity-55')}>
+        <span className="flex w-5 justify-center text-[var(--soromi-text)]">
+          <ProviderIcon provider={row.agent} size={18} />
+        </span>
+        <span className="text-[14.5px] text-[var(--soromi-text)]">{label}</span>
+      </span>
+      {row.account === undefined ? (
+        <>
+          <span className="text-[13px] text-[var(--soromi-text-muted)]">No account yet</span>
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => space.newAccount(row.agent)}
+            aria-label={`New account for ${label}`}
+          >
+            New account
+          </button>
+        </>
+      ) : (
+        row.on && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Account for ${label}`}
+                className="flex h-8 cursor-pointer appearance-none items-center gap-2 rounded-[9px] border border-[var(--soromi-border)] bg-transparent px-2 text-[13px] text-[var(--soromi-text)] hover:bg-[var(--soromi-bg-hover)]"
+              >
+                <AccountTile name={row.account} size={18} />
+                {row.account}
+                <Chevron className="rotate-90 text-[var(--soromi-text-faint)]" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[210px]">
+              {row.accounts.map((account) => (
+                <DropdownMenuItem
+                  key={account}
+                  onSelect={() => space.setAgent(row.agent, { account })}
+                  className="flex items-center gap-3"
+                >
+                  {account}
+                  <span className="ml-auto text-[12px] text-[var(--soromi-amber-text)]">
+                    {space.signedIn(row.agent, account) === false && 'Not signed in'}
+                  </span>
+                  {account === row.account && (
+                    <CheckSvg width={13} height={13} className="text-[var(--soromi-accent)]" />
+                  )}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuItem
+                onSelect={() => space.newAccount(row.agent)}
+                className="flex items-center gap-3 border-[var(--soromi-border-subtle)] border-t"
+              >
+                <PlusSvg width={12} height={12} />
+                New account
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )
+      )}
+      <Switch
+        checked={row.on}
+        disabled={row.account === undefined}
+        onCheckedChange={(on) => space.setAgent(row.agent, { on })}
+        aria-label={`Use ${label}`}
+      />
+    </div>
+  )
+}
+
+const BUTTON =
+  'inline-flex h-8 flex-none cursor-pointer appearance-none items-center rounded-[8px] border border-[var(--soromi-border)] bg-transparent px-3 font-medium text-[12.5px] text-[var(--soromi-text-dim)] transition-colors hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text)] disabled:cursor-default disabled:opacity-50'
+
+/** The bar under the form: importing one instead, what it still lacks, and making it. */
+function Actions({ space, onCancel }: { space: NewWorkspace; onCancel?: () => void }) {
+  return (
+    <div
+      className={cn(
+        PANEL,
+        'mx-2 mb-2 flex flex-none items-center gap-4 px-4 py-3 text-[13px] text-[var(--soromi-text-muted)]',
+      )}
+    >
+      <button
+        type="button"
+        onClick={space.importFile}
+        disabled={!space.canImport}
+        className="flex cursor-pointer appearance-none items-center gap-2.5 border-none bg-transparent px-2 py-1 text-[13px] text-[var(--soromi-text-dim)] hover:text-[var(--soromi-text)] disabled:cursor-default disabled:opacity-50"
+      >
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
+        </svg>
+        Import
+        <span className="[font-family:var(--soromi-font-mono)]">soromi.space.json</span>
+      </button>
+      <span className="flex-1" />
+      <span aria-live="polite">{space.lacks}</span>
+      {onCancel && (
+        <button type="button" onClick={onCancel} className={cn(BUTTON, 'h-9 px-4')}>
+          Cancel
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={space.create}
+        disabled={space.lacks !== null}
+        className="h-9 cursor-pointer appearance-none rounded-[9px] border-none bg-[var(--soromi-accent)] px-[18px] font-semibold text-[13.5px] text-[var(--soromi-accent-on)] transition-colors hover:bg-[var(--soromi-accent-hover)] disabled:cursor-default disabled:opacity-45"
+      >
+        Create workspace
+      </button>
+    </div>
+  )
+}
+
+function Heading({ mark, title }: { mark?: ReactNode; title: string }) {
+  return (
+    <header className="mb-10">
+      {mark && <span className="mb-4 flex">{mark}</span>}
+      <h1 className="m-0 font-medium text-[22px] text-[var(--soromi-text)] tracking-[-0.01em]">
+        {title}
+      </h1>
+      <p className="m-0 mt-2 text-[14px] text-[var(--soromi-text-muted)] leading-[1.6]">
+        A workspace groups the folders you work on with the agents that work on them. Nothing is
+        written to your folders.
+      </p>
+    </header>
+  )
+}
+
+/** Base view shown when there is no workspace yet (first run): a welcome, and the way to start. */
+export function Welcome() {
+  const space = useNewWorkspace()
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative min-h-0 flex-1 overflow-auto">
+        <Ambient focus="top" />
+        <div className="relative mx-auto max-w-[684px] px-8 pt-14 pb-16">
+          <Heading title="Welcome to Soromi" mark={<SoromiMark width={24} height={21} />} />
+          <Fields space={space} />
+        </div>
+      </div>
+      <Actions space={space} />
+    </div>
+  )
+}
+
+/** Create-space as an overlay on top of a running workspace. */
+export function CreateSpaceOverlay() {
+  const popOverlay = useAppStore((s) => s.popOverlay)
+  const space = useNewWorkspace()
+  return (
+    <OverlayShell
+      title="Back"
+      footer={<Actions space={space} onCancel={popOverlay} />}
+      extra={
         <button
           type="button"
-          onClick={addFolder}
-          className="mt-0.5 inline-flex cursor-pointer appearance-none items-center gap-1.5 self-start border-none bg-transparent font-medium text-[12.5px] text-[var(--soromi-accent)] hover:underline"
+          onClick={popOverlay}
+          aria-label="Close"
+          className="flex h-[30px] w-[30px] cursor-pointer appearance-none items-center justify-center rounded-lg border-none bg-transparent text-[var(--soromi-text-faint)] hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text)]"
         >
           <svg
             width="14"
@@ -189,138 +515,40 @@ function CreateSpaceForm() {
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.2"
+            strokeWidth="2"
             strokeLinecap="round"
             aria-hidden="true"
           >
-            <path d="M12 5v14M5 12h14" />
+            <path d="M6 6l12 12M18 6L6 18" />
           </svg>
-          Add folder
         </button>
-      </div>
-
-      <div className="h-px bg-[var(--soromi-border-subtle)]" />
-
-      <div className="grid grid-cols-2 gap-4">
-        <div className="flex flex-col gap-1.5">
-          <span className={LABEL}>Agent</span>
-          <Select value={agent} onValueChange={(value) => value && setAgent(value)}>
-            <SelectTrigger className={TRIGGER}>
-              <SelectValue>
-                <ProviderIcon provider={agent} />
-                {agentLabel}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {PROVIDERS.map((provider) => (
-                <SelectItem key={provider.value} value={provider.value}>
-                  <ProviderIcon provider={provider.value} />
-                  {provider.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className={LABEL}>Account</span>
-            <button
-              type="button"
-              className="cursor-pointer appearance-none border-none bg-transparent font-medium text-[12px] text-[var(--soromi-accent)] hover:underline"
-              onClick={openSettings}
-            >
-              New account
-            </button>
-          </div>
-          <Select value={account} onValueChange={(value) => value && setAccount(value)}>
-            <SelectTrigger className={TRIGGER}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {accountOptions.map((option) => (
-                <SelectItem key={option} value={option}>
-                  {option}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      {error && (
-        <div className="rounded-[8px] border border-[color-mix(in_srgb,var(--soromi-danger-soft)_40%,transparent)] bg-[color-mix(in_srgb,var(--soromi-danger-soft)_8%,transparent)] px-3 py-2 text-[12.5px] text-[var(--soromi-danger-soft)]">
-          {error}
-        </div>
-      )}
-
-      <button
-        type="button"
-        onClick={create}
-        disabled={!root}
-        className="h-10 w-full cursor-pointer appearance-none rounded-[9px] border-none bg-[var(--soromi-accent)] font-semibold text-[13.5px] text-[var(--soromi-accent-on)] transition-colors hover:bg-[var(--soromi-accent-hover)] disabled:cursor-not-allowed disabled:opacity-[0.45]"
-      >
-        Create workspace
-      </button>
-      <button
-        type="button"
-        onClick={importFile}
-        disabled={!root}
-        className="-mt-1 cursor-pointer appearance-none border-none bg-transparent text-center font-medium text-[12.5px] text-[var(--soromi-accent)] hover:underline disabled:cursor-not-allowed disabled:text-[var(--soromi-text-faint)] disabled:no-underline"
-      >
-        Import a <span className="[font-family:var(--soromi-font-mono)]">soromi.space.json</span>{' '}
-        from this folder
-      </button>
-    </div>
-  )
-}
-
-/**
- * The create-space form on a card of its own, raised over the page's dotted ground: its title (with
- * a mark when there is one), what creating a workspace does, and the form.
- */
-function CreateSpaceCard({ title, mark }: { title: string; mark?: ReactNode }) {
-  return (
-    <div className="relative w-full max-w-[500px] rounded-[16px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-sidebar)] px-7 pt-7 pb-6 [box-shadow:var(--soromi-shadow-float)]">
-      <div className="mb-6 flex items-start gap-3">
-        {mark && <span className="mt-[3px] flex flex-none">{mark}</span>}
-        <div className="min-w-0">
-          <h1 className="m-0 font-semibold text-[18px] text-[var(--soromi-text)] tracking-[-0.01em]">
-            {title}
-          </h1>
-          <p className="m-0 mt-1 text-[12.5px] text-[var(--soromi-text-faint)] leading-[1.5]">
-            Pick the folders an agent works in, the agent, and the account it runs under. Nothing is
-            written to the folders.
-          </p>
-        </div>
-      </div>
-      <CreateSpaceForm />
-    </div>
-  )
-}
-
-/** Base view shown when there is no workspace yet (first run): a welcome, and the way to start. */
-export function Welcome() {
-  return (
-    <div className="relative flex flex-1 flex-col overflow-auto">
-      <Ambient focus="center" />
-      {/* In the middle of the panel when it has the room, from the top when it does not. */}
-      <div className="relative my-auto flex justify-center px-6 py-12">
-        <CreateSpaceCard title="Welcome to Soromi" mark={<SoromiMark width={20} height={18} />} />
-      </div>
-    </div>
-  )
-}
-
-/** Create-space as an overlay on top of a running workspace. */
-export function CreateSpaceOverlay() {
-  return (
-    <OverlayShell icon={<FolderIcon size={18} />} title="New workspace">
-      <div className="relative min-h-0 flex-1 overflow-auto">
-        <Ambient focus="top" />
-        <div className="relative flex justify-center px-6 pt-14 pb-16">
-          <CreateSpaceCard title="New workspace" />
+      }
+    >
+      <div className={cn(PANEL, 'mx-2 mb-2 min-h-0 flex-1 overflow-auto')}>
+        <div className="mx-auto max-w-[684px] px-8 pt-12 pb-16">
+          <Heading title="New workspace" />
+          <Fields space={space} />
         </div>
       </div>
     </OverlayShell>
+  )
+}
+
+function FolderIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="flex-none text-[var(--soromi-text-muted)]"
+    >
+      <path d="M3 8a2 2 0 0 1 2-2h3.5l2 2H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </svg>
   )
 }

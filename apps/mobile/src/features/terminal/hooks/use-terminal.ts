@@ -25,7 +25,7 @@ import type { TerminalSize } from '../types'
  * A plain shell is attached to the same way, by its id: it was opened when it was asked for, and
  * shows here once the daemon lists it.
  */
-export const useTerminal = (session: string) => {
+export const useTerminal = (session: string, shell: boolean) => {
   const terminal = useRef<TerminalHandle | null>(null)
   const ready = useRef(false)
   // The size last claimed, to claim again on a new connection.
@@ -75,6 +75,14 @@ export const useTerminal = (session: string) => {
       }),
     [session, attach],
   )
+
+  // A shell is followed by this terminal alone: leaving it stops the daemon streaming its output
+  // (a dev server's, say) to a phone that no longer shows it.
+  useEffect(() => {
+    if (!shell) return
+
+    return () => LinkService.send({ type: 'detach', session })
+  }, [session, shell])
 
   const handleReady = useCallback(() => {
     ready.current = true

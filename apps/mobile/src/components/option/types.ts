@@ -11,6 +11,8 @@ export type Props = {
   selected?: boolean
   /** Something before the label: a provider's mark, say. */
   leading?: ReactNode
+  /** It opens or folds what is under it, which the arrow says. */
+  chevron?: 'up' | 'down'
   disabled?: boolean
   /** The label's colour: `danger` for a choice that removes something. */
   tone?: TextTone

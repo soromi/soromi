@@ -12,6 +12,7 @@ export const makeStyles = defineStyles((theme) => ({
     left: 0,
     backgroundColor: theme.surface.scrim,
   },
+  dismiss: { flex: 1 },
   card: {
     // Never the whole screen: some of what is behind stays in view, and stays tappable to leave.
     maxHeight: '75%',

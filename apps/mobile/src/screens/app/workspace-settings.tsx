@@ -11,8 +11,10 @@ import { layout } from '@/config/layout'
 import { defineStyles, useThemedStyles } from '@/config/theme'
 
 //Features
+import { WorkspaceIntegrations } from '@/features/integrations/components/workspace'
 import { LinkBanner } from '@/features/layout/components/link-banner'
 import { AgentAccounts } from '@/features/workspaces/components/agent-accounts'
+import { ColorField } from '@/features/workspaces/components/color-field'
 import { Field } from '@/features/workspaces/components/field'
 import { FoldersField } from '@/features/workspaces/components/folders-field'
 import { SaveBar } from '@/features/workspaces/components/save-bar'
@@ -32,7 +34,7 @@ import {
 } from '@/features/workspaces/helpers'
 
 //Hooks
-import { useAccounts } from '@/features/workspaces/hooks/use-accounts'
+import { useAccounts } from '@/hooks/use-accounts'
 import { useExport } from '@/features/workspaces/hooks/use-export'
 import { useSpaceRequest } from '@/features/workspaces/hooks/use-space-request'
 
@@ -40,7 +42,7 @@ import { useSpaceRequest } from '@/features/workspaces/hooks/use-space-request'
 import { LinkService } from '@/services/link'
 
 //State
-import { useDaemonWorkspace } from '@/states/daemon/daemon.state.hook'
+import { useDaemonWorkspace, useDaemonWorkspaces } from '@/states/daemon/daemon.state.hook'
 import { useWorkspaceActions } from '@/states/workspace/workspace.state.hook'
 
 //Type
@@ -48,9 +50,9 @@ import type { WorkspaceEdit } from '@soromi/core'
 import type { SettingsTab } from '@/features/workspaces/types'
 
 /**
- * A workspace's own settings, as the desktop has them, in three parts: what it is (its name, its
- * folders, whether it notifies), the agents (the accounts each runs under, and what they are all
- * told), and what is done to it (export, remove). What is edited is kept here, across the parts,
+ * A workspace's own settings, as the desktop has them, in parts: what it is (its name, its
+ * colour, its folders, whether it notifies), the agents (the accounts each runs under, and what
+ * they are all told), the integrations those accounts bring (only to look at), and what is done to it (export, remove). What is edited is kept here, across the parts,
  * until it is saved from the bar that shows while there is something to save. Notifications,
  * export and remove take effect at once. App-wide settings (account profiles, the relay,
  * keep-awake) stay on the desktop.
@@ -61,6 +63,7 @@ export const WorkspaceSettingsScreen = () => {
   const params = useLocalSearchParams<{ name: string }>()
   const workspace = params.name
   const summary = useDaemonWorkspace(workspace)
+  const workspaces = useDaemonWorkspaces()
   const profiles = useAccounts()
   const request = useSpaceRequest()
   const send = request.send
@@ -77,6 +80,7 @@ export const WorkspaceSettingsScreen = () => {
   const [name, setName] = useState(start?.name ?? workspace)
   const [folders, setFolders] = useState(start?.folders ?? [])
   const [instructions, setInstructions] = useState(start?.instructions ?? '')
+  const [color, setColor] = useState(start?.color ?? '')
   const [bindings, setBindings] = useState<Record<string, string[]>>(start?.bindings ?? {})
 
   // Opened before the computer had listed it (a link from a banner): it starts from what the list
@@ -89,6 +93,7 @@ export const WorkspaceSettingsScreen = () => {
     setFolders(first.folders)
     setInstructions(first.instructions)
     setBindings(first.bindings)
+    setColor(first.color ?? '')
   }, [start, summary, workspace, agents])
 
   // Each agent with the accounts it runs under and the ones it could besides.
@@ -103,9 +108,10 @@ export const WorkspaceSettingsScreen = () => {
   )
 
   const edit = useMemo(
-    () => ({ name, folders, bindings, instructions }),
-    [name, folders, bindings, instructions],
+    () => ({ name, folders, bindings, instructions, color }),
+    [name, folders, bindings, instructions, color],
   )
+  const names = useMemo(() => workspaces.map((one) => one.name), [workspaces])
   const edited = start !== null && isEdited(start, edit)
 
   const handleAdd = useCallback(
@@ -121,7 +127,9 @@ export const WorkspaceSettingsScreen = () => {
 
   const handleSave = useCallback(() => {
     if (!summary) return
-    send(updateSpaceMessage(summary, edit, profiles), (renamed) => {
+    // The colour its name comes to is no choice: it is left unset unless another was picked.
+    const chosen = { ...edit, color: color === start?.color ? undefined : color }
+    send(updateSpaceMessage(summary, chosen, profiles), (renamed) => {
       // What is saved is what later edits are compared to.
       setStart({ ...edit, name: renamed })
       setName(renamed)
@@ -132,7 +140,7 @@ export const WorkspaceSettingsScreen = () => {
         router.setParams({ name: renamed })
       }
     })
-  }, [summary, edit, profiles, send, workspace, router, workspaceActions])
+  }, [summary, edit, color, start, profiles, send, workspace, router, workspaceActions])
 
   const handleDiscard = useCallback(() => {
     if (!start) return
@@ -140,6 +148,7 @@ export const WorkspaceSettingsScreen = () => {
     setFolders(start.folders)
     setInstructions(start.instructions)
     setBindings(start.bindings)
+    setColor(start.color ?? '')
   }, [start])
 
   const handleTab = useCallback((id: string) => setTab(id as SettingsTab), [])
@@ -196,6 +205,9 @@ export const WorkspaceSettingsScreen = () => {
                 onChangeText={setName}
               />
             </Field>
+            <Field label={WORKSPACES.color.title} hint={WORKSPACES.color.hint}>
+              <ColorField name={workspace} names={names} color={color} onChange={setColor} />
+            </Field>
             <Field label={copy.folders} hint={copy.foldersHint}>
               <FoldersField folders={folders} onChange={setFolders} />
             </Field>
@@ -235,6 +247,11 @@ export const WorkspaceSettingsScreen = () => {
               />
             </Field>
           </>
+        )}
+        {tab === 'integrations' && (
+          <Field label={copy.integrations} hint={copy.integrationsHint}>
+            <WorkspaceIntegrations workspace={summary} />
+          </Field>
         )}
         {tab === 'advanced' && (
           <>

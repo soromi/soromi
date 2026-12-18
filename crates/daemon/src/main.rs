@@ -17,14 +17,25 @@ use soromi_daemon::workspaces::service::WorkspaceService;
 
 /// `soromi [serve] [workspace-dir]` runs the daemon; the other commands (`soromi help`) are
 /// clients of the one already running. See `serve`.
-#[tokio::main]
-async fn main() {
-    // Invoked as an agent-event bridge (`soromi hook <cue> <agent>`): deliver it and exit.
-    if let Some(invocation) = soromi_daemon::hooks::bridge::invocation() {
-        soromi_daemon::hooks::bridge::deliver(&invocation);
+fn main() {
+    // Invoked as an agent-event bridge (`soromi hook <cue> <agent>`): deliver it and exit. An
+    // agent runs this on every tool call, so it is done before anything is started for the
+    // daemon: no runtime, no threads.
+    if soromi_daemon::hooks::bridge::is_bridge() {
+        if let Some(invocation) = soromi_daemon::hooks::bridge::invocation() {
+            soromi_daemon::hooks::bridge::deliver(&invocation);
+        }
         return;
     }
 
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("the async runtime starts")
+        .block_on(run());
+}
+
+async fn run() {
     match cli::parse(std::env::args().skip(1)) {
         Ok(Command::Serve { dir }) => serve(dir).await,
         Ok(command) => std::process::exit(cli::run(command).await),

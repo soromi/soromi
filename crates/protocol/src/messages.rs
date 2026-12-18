@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -119,6 +119,349 @@ pub enum MergeState {
     Mergeable,
     Conflicting,
     Unknown,
+}
+
+/// How an agent reaches an MCP server: a remote one over streamable HTTP (or the older SSE), or a
+/// command it runs itself and talks to over its stdio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", ts(rename_all = "snake_case"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum IntegrationTransport {
+    #[default]
+    Http,
+    Sse,
+    Stdio,
+}
+
+/// How an integration stands, as its agent's own CLI reports it: reachable, waiting on a sign-in,
+/// not starting, or not asked (off, or the agent does not say).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", ts(rename_all = "snake_case"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum IntegrationStatus {
+    Connected,
+    NeedsLogin,
+    Failed,
+    #[default]
+    Unknown,
+}
+
+/// The client an agent signs in to a server as, for one that takes no client it does not know: its
+/// id there, and the port the sign-in comes back to, registered with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct IntegrationClient {
+    pub client_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub callback_port: Option<u16>,
+}
+
+/// An MCP server as Soromi writes it into an agent's own config: one shape for every agent, each
+/// agent's adapter spelling it its own way. A remote server has `url` and any `headers` (a token
+/// goes in `Authorization`); a local one has `command`, `args` and `env`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct IntegrationSpec {
+    pub transport: IntegrationTransport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub client: Option<IntegrationClient>,
+}
+
+/// Where an agent has an integration from, so who may change it: the account's own list (changed
+/// here), one project's, the person's claude.ai connectors, or a plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", ts(rename_all = "snake_case"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum IntegrationScope {
+    #[default]
+    Account,
+    Project,
+    Connector,
+    Plugin,
+}
+
+/// A piece of an integration as it is shown: `hidden` when some of it is a secret and was masked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct ShownValue {
+    pub value: String,
+    pub hidden: bool,
+}
+
+/// One of an agent's MCP servers for an account, as Settings › Integrations lists it. Its secrets
+/// stay in the agent's file: addresses and arguments come masked, headers and variables by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct Integration {
+    /// Tells it from the others listed: two scopes may each have one of a name.
+    pub id: String,
+    pub name: String,
+    pub scope: IntegrationScope,
+    /// The file it is in, or what provides it.
+    pub source: String,
+    /// The project folder it is for, when it is a project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub project: Option<String>,
+    pub transport: IntegrationTransport,
+    pub enabled: bool,
+    pub status: IntegrationStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<ShownValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub command: Option<String>,
+    pub args: Vec<ShownValue>,
+    /// The names of its headers, and of its command's variables.
+    pub headers: Vec<String>,
+    pub env: Vec<String>,
+    /// The names of its other settings in the agent's file, kept as they are by an edit.
+    pub extras: Vec<String>,
+    /// The projects it is turned off in, though on for the account.
+    pub off_in: Vec<String>,
+    /// Stands for the entry as it is in the file: an edit of an older one is refused.
+    pub revision: String,
+    /// The tools it offers, once a session of the agent has connected to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tools: Option<Vec<String>>,
+    /// The agent's words when it cannot be reached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub error: Option<String>,
+}
+
+/// Something an integration needs on the machine (a command-line tool, a runtime): whether it is
+/// there, and the ways to put it there on this system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct Requirement {
+    pub id: String,
+    pub name: String,
+    /// What it is, in a line.
+    pub about: String,
+    /// The program looked for.
+    pub program: String,
+    /// Whether there is any of it to have on this system.
+    pub applies: bool,
+    /// What an agent is told to run: the program's name, or where it is when it is not on the
+    /// path. Absent when it is not there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub command: Option<String>,
+    /// Where it is, for showing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub path: Option<String>,
+    /// The ways to install it here, the one to offer first at the front.
+    pub installs: Vec<RequirementInstall>,
+    /// It has a login of its own.
+    pub signs_in: bool,
+    /// Whether it is signed in, once it has said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub signed_in: Option<bool>,
+    /// Where its maker says how to install it.
+    pub docs: String,
+    /// What is going on with it now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub step: Option<RequirementStep>,
+}
+
+/// A way to install a requirement: a command the daemon runs, exactly as shown, or a page to do it
+/// from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct RequirementInstall {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub page: Option<String>,
+    /// What it goes through that is not there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub missing: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "ts", ts(rename_all = "kebab-case"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum RequirementAction {
+    Install,
+    SignIn,
+}
+
+/// How installing a requirement, or signing it in, is going.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "state", rename_all = "kebab-case")]
+#[cfg_attr(feature = "ts", ts(tag = "state", rename_all = "kebab-case"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub enum RequirementStep {
+    /// Under way; `line` is the last thing it printed.
+    Running {
+        action: RequirementAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        line: Option<String>,
+    },
+    /// A sign-in waits on the person: the page to open, and the code it should show there.
+    Page {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        code: Option<String>,
+    },
+    Done {
+        action: RequirementAction,
+    },
+    Failed {
+        action: RequirementAction,
+        message: String,
+    },
+    Cancelled,
+}
+
+/// One argument after an edit: one of those it has now, by its place (so a masked one is kept
+/// without being sent), or a new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct IntegrationArgEdit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub keep: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub value: Option<String>,
+}
+
+/// One header or variable after an edit; without a `value`, the one it has now is kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct IntegrationValueEdit {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub value: Option<String>,
+}
+
+/// What to change of an integration; anything absent is left as it is. A list is the whole of it
+/// as it should be, so what it leaves out is removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct IntegrationEdit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub args: Option<Vec<IntegrationArgEdit>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub headers: Option<Vec<IntegrationValueEdit>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub env: Option<Vec<IntegrationValueEdit>>,
 }
 
 /// An open pull request as a list shows it, from the GitHub CLI signed in as the person.
@@ -366,6 +709,10 @@ pub struct SubAgent {
 pub struct QueuedTurn {
     pub id: String,
     pub text: String,
+    /// `text` is only the start of a long message; `ChatQueuedText` asks for all of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub cut: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     #[cfg_attr(feature = "ts", ts(as = "Option<u32>", optional))]
     pub files: u32,
@@ -534,6 +881,11 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub updated: Option<u32>,
+    /// When it was pinned to the top of its workspace's list, in Unix seconds; pinned sessions
+    /// are listed in the order they were pinned. Absent when it is not pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pinned: Option<u32>,
 }
 
 /// A plain shell open in a workspace (its Terminal tab), as every viewport shows it. The daemon
@@ -735,6 +1087,46 @@ pub struct AgentUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub note: Option<String>,
+}
+
+/// The model an agent starts with under an account when a session names none: its own setting,
+/// in its own file (`file`, home as `~`). `model` is absent when the account names none, so the
+/// agent picks its built-in default; `error` says why the file couldn't be read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct SavedModel {
+    pub agent: String,
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub model: Option<String>,
+    pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub error: Option<String>,
+}
+
+/// The plan usage of one login: an agent under an account. `usage` is absent when the login is out
+/// (`signed_in` false) or its provider tells none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export, export_to = "../../../packages/protocol/src/generated/")
+)]
+pub struct LoginUsage {
+    pub account: String,
+    pub agent: String,
+    pub signed_in: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub usage: Option<AgentUsage>,
 }
 
 /// The relay used when pairing devices. Runtime-configurable (self-host) so the bundled app never
@@ -1020,6 +1412,19 @@ pub enum ClientMessage {
         #[serde(default)]
         send: bool,
     },
+    /// Change what a queued message says, by its `QueuedTurn` id, keeping its place and its files.
+    /// One already sent is not changed: replied with `Error`. Gated by control.
+    ChatEditQueued {
+        session: String,
+        id: String,
+        text: String,
+    },
+    /// All of a queued message's text, to edit one whose summary is cut. Replied with
+    /// `QueuedText`, or `Error` when it is no longer queued.
+    ChatQueuedText {
+        session: String,
+        id: String,
+    },
     /// Interrupt the headless agent's current turn (the composer's stop button). Gated by control.
     /// The session's queue is held (see `SessionSummary::queue_paused`), not sent.
     ChatInterrupt {
@@ -1116,6 +1521,12 @@ pub enum ClientMessage {
         session: String,
         title: String,
     },
+    /// Pins a session to the top of its workspace's list, or unpins it. Kept with the workspace,
+    /// so every viewport shows it and it outlives a restart.
+    PinSession {
+        session: String,
+        pinned: bool,
+    },
     /// The conversations a workspace's agents kept on disk for it, newest first, to pick one up
     /// again. With `query`, only those that mention it (in their name, or in what was said).
     /// Replied with `ConversationList`.
@@ -1149,6 +1560,15 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         folders: Option<Vec<String>>,
+        /// Every agent it is set up with and the account each runs under, `agent` and `account`
+        /// among them; absent for those alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        accounts: Option<Vec<AgentAccount>>,
+        /// Its color, as `#rrggbb`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        color: Option<String>,
     },
     RemoveSpace {
         workspace: String,
@@ -1366,11 +1786,105 @@ pub enum ClientMessage {
     SetReviewTemplate {
         template: String,
     },
+    /// An agent's integrations (MCP servers) for an account, from the agent's own config for it
+    /// (Settings › Integrations). `fresh` asks the agent's CLI how each stands again rather than
+    /// answering from what it said within the last few minutes. A device may look too: it is told
+    /// which there are and how each stands, not what they are set up with, and never has the CLI
+    /// asked again. Replied with `Integrations`.
+    ListIntegrations {
+        agent: String,
+        account: String,
+        #[serde(default)]
+        fresh: bool,
+    },
+    /// Asks how what integrations need on the machine stands, by id. The computer's own app only, as
+    /// are the three that follow. Replied with `Requirements`.
+    CheckRequirements {
+        ids: Vec<String>,
+    },
+    /// Installs a requirement in one of the ways its `Requirement` offers, by that way's id. The
+    /// command is the daemon's own: nothing of it is sent. Answered with `RequirementStep`s, then
+    /// `Requirements`.
+    InstallRequirement {
+        id: String,
+        way: String,
+    },
+    /// Signs a requirement in with its own login command. Answered as installing is.
+    SignInRequirement {
+        id: String,
+    },
+    /// Stops installing a requirement, or signing it in.
+    CancelRequirement {
+        id: String,
+    },
+    /// Adds an integration to the agent's own config for the account, replacing one of that name.
+    /// The computer's own app only. Answered with `IntegrationChanged`, then `Integrations`.
+    AddIntegration {
+        agent: String,
+        account: String,
+        name: String,
+        spec: IntegrationSpec,
+        /// Comes back in `IntegrationChanged`, to tell this change's outcome.
+        #[serde(default)]
+        request: String,
+    },
+    /// Changes parts of one of the account's own integrations, leaving the rest of its entry as it
+    /// is. Refused when the entry is no longer the one `revision` stands for. The computer's own
+    /// app only. Answered with `IntegrationChanged`, then `Integrations`.
+    EditIntegration {
+        agent: String,
+        account: String,
+        name: String,
+        revision: String,
+        edit: IntegrationEdit,
+        request: String,
+    },
+    /// Takes an integration out of the agent's config for the account (and out of the ones kept
+    /// off), clearing the sign-in the agent keeps for it. The computer's own app only. Replied with `Integrations`.
+    RemoveIntegration {
+        agent: String,
+        account: String,
+        name: String,
+    },
+    /// Turns an integration off without losing it (kept aside until turned back on), or back on.
+    /// The computer's own app only. Replied with `Integrations`.
+    SetIntegrationEnabled {
+        agent: String,
+        account: String,
+        name: String,
+        enabled: bool,
+    },
+    /// Signs the agent in to one of its remote integrations, the agent's own way (its CLI's login,
+    /// which opens the browser on this computer). Any page it names comes as `IntegrationLogin`,
+    /// and `Integrations` follows once it is done. The computer's own app only.
+    LoginIntegration {
+        agent: String,
+        account: String,
+        name: String,
+    },
+    /// Brings another agent's integrations for an account over to this agent's for `account`, each
+    /// as this agent can take it (the ones it cannot are left out and named). The computer's own
+    /// app only. Replied with `Integrations`.
+    CopyIntegrations {
+        agent: String,
+        account: String,
+        from_agent: String,
+        from_account: String,
+        /// The ones to bring; absent for all that are on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        names: Option<Vec<String>>,
+        /// Comes back in `IntegrationChanged`, to tell this change's outcome.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        request: Option<String>,
+    },
     /// Signs an account's agent in, that agent's own way (its CLI's sign-in command, run by the
     /// daemon for the account's config dir). Answered, to every viewport, with `SignIn` as it goes.
     /// From the computer, the agent may open its browser and finish by itself; from a device, it
     /// opens nothing here and gives a link that works wherever the person is. One per login at a
     /// time: starting it again starts it over.
+    /// An empty `config_dir` is the agent's own default login (the `personal` account's).
     StartSignIn {
         provider: String,
         config_dir: String,
@@ -1428,6 +1942,31 @@ pub enum ClientMessage {
         /// Skip the daemon's usage cache and re-fetch (a manual refresh). Defaults to false.
         #[serde(default)]
         force: bool,
+    },
+    /// Fetch the plan usage of logins: an agent under an account each, whichever workspaces use
+    /// them; none named means every login there is. Replies with `LoginUsage`. Cached and forced as
+    /// `RequestUsage` is.
+    RequestLoginUsage {
+        #[serde(default)]
+        logins: Vec<AgentAccount>,
+        #[serde(default)]
+        force: bool,
+    },
+    /// The model each login (an agent under an account) starts with when a session names none.
+    /// Replies with `SavedModels`, for the agents that have such a setting.
+    ListSavedModels {
+        #[serde(default)]
+        logins: Vec<AgentAccount>,
+    },
+    /// Sets the model a login starts new sessions with, in the agent's own setting; `None` takes
+    /// it out, so the agent picks its built-in default. Replies with `SavedModels` for that login,
+    /// or `Error`. Not for paired devices.
+    SetSavedModel {
+        agent: String,
+        account: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        model: Option<String>,
     },
     /// List paired devices (for the settings screen). Replies with `DeviceList`.
     ListDevices,
@@ -1738,6 +2277,53 @@ pub enum ServerMessage {
         #[cfg_attr(feature = "ts", ts(optional))]
         template: Option<String>,
     },
+    /// An agent's integrations for an account, in reply to the `…Integration…` requests. `path` is
+    /// the agent's file they live in, for the person's bearings; `note` is anything worth saying
+    /// about what was done (ones a copy left out); `error` is why nothing could be listed.
+    Integrations {
+        agent: String,
+        account: String,
+        path: String,
+        items: Vec<Integration>,
+        /// Other accounts whose agent reads the same file, so share the list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shared_with: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        note: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        error: Option<String>,
+    },
+    /// How what integrations need on the machine stands.
+    Requirements {
+        items: Vec<Requirement>,
+    },
+    RequirementStep {
+        id: String,
+        step: RequirementStep,
+    },
+    /// How an `AddIntegration`, `EditIntegration` or `CopyIntegrations` went, by its `request`; `error` when it did not.
+    IntegrationChanged {
+        request: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        error: Option<String>,
+    },
+    /// An integration's sign-in as it goes: a page to open when the agent names one rather than
+    /// opening it itself; why it failed; or, with neither, that it finished well (`Integrations`
+    /// follows with how it stands now).
+    IntegrationLogin {
+        agent: String,
+        account: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        error: Option<String>,
+    },
     /// A frame of a watched Browser tab, as a base64 JPEG of the page at `width` x `height` of its
     /// own pixels. Newest only: a viewport behind on acknowledging them misses some.
     BrowserFrame {
@@ -1796,6 +2382,22 @@ pub enum ServerMessage {
     Usage {
         workspace: String,
         agents: Vec<AgentUsage>,
+    },
+    /// The plan usage of logins (reply to `RequestLoginUsage`). `all` when every login was asked
+    /// for, so one it does not name is gone.
+    LoginUsage {
+        logins: Vec<LoginUsage>,
+        all: bool,
+    },
+    /// All of a queued message's text (reply to `ChatQueuedText`).
+    QueuedText {
+        session: String,
+        id: String,
+        text: String,
+    },
+    /// The model logins start with (reply to `ListSavedModels` and `SetSavedModel`).
+    SavedModels {
+        models: Vec<SavedModel>,
     },
     /// The remote settings as they are set (reply to `GetRemoteConfig` / `SetRemoteConfig`):
     /// `config` holds only what the user overrode, with an empty field for anything left alone, and

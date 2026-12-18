@@ -17,7 +17,6 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use soromi_protocol::SignInStep;
 use tokio::sync::broadcast;
 
-use super::resolver::expand_home;
 use crate::providers::{self, Provider, sign_in::terminal_text};
 
 /// How long a sign-in may wait on the person before it is given up.
@@ -138,9 +137,14 @@ impl SignIns {
             )
         })?;
         let home = dirs::home_dir().unwrap_or_default();
-        let dir = PathBuf::from(expand_home(&login.config_dir, &home.to_string_lossy()));
+        let super::provider::LoginDir {
+            credentials: dir,
+            bound,
+        } = super::provider::login_dir(provider, &login.config_dir);
         // A new account's folder is made when it is first signed in to.
-        let _ = std::fs::create_dir_all(&dir);
+        if let Some(dir) = &bound {
+            let _ = std::fs::create_dir_all(dir);
+        }
 
         let failed = |error: anyhow::Error| format!("Couldn't start {}: {error}", provider.key());
         let pair = native_pty_system()
@@ -161,7 +165,9 @@ impl SignIns {
         for (key, value) in crate::system::child_env() {
             command.env(key, value);
         }
-        command.env(provider.config_env_var(), &dir);
+        if let Some(dir) = &bound {
+            command.env(provider.config_env_var(), dir);
+        }
         command.env("TERM", "xterm-256color");
         if !here {
             // Nobody is at this computer to use a browser opened on it.

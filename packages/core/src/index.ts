@@ -12,6 +12,50 @@ export { agentLogKey, createClientStore } from './store/client-store'
 export { applyServerMessage } from './store/apply-message'
 export { deferredFiles } from './store/chat-log'
 
+export {
+  accountNameTaken,
+  accountViews,
+  joinNames,
+  loginFolder,
+  withoutLogin,
+  workspacesUsing,
+} from './accounts/accounts'
+export type { AccountLogin, AccountView } from './accounts/accounts'
+export {
+  accountIntegrationsLine,
+  availableIntegrations,
+  directoryLine,
+  freeName,
+  integrationDirectory,
+  integrationKey,
+  integrationLogins,
+  matchesSearch,
+  needsAttention,
+} from './integrations/directory'
+export type { DirectoryEntry, IntegrationConnection } from './integrations/directory'
+export {
+  FILLING_PERCENT,
+  FULL_PERCENT,
+  groupLoginUsage,
+  loginUsageNote,
+  sameLogin,
+  usagePeak,
+  usageResetShort,
+  usageWindowShort,
+  workspaceLogins,
+} from './usage/usage'
+export type { Login } from './usage/usage'
+
+// Look
+export {
+  CALM_FIELD,
+  DOT_FIELD_BAYER,
+  PREVIEW_FIELD,
+  WORKING_FIELD,
+  dotFieldAt,
+} from './look/dot-field'
+export type { DotFieldFrame, DotFieldPreset } from './look/dot-field'
+
 // Chat
 export { WORKING_WORDS, WORKING_WORD_MS, formatElapsed, formatTokens } from './chat/working'
 export {
@@ -19,6 +63,8 @@ export {
   effortLabel,
   modelSummary,
   modelsFor,
+  modelName,
+  defaultModelLine,
   normalizeModelCatalog,
   selectedEffort,
   selectedModel,
@@ -111,6 +157,16 @@ export {
   updateSpaceMessage,
 } from './workspaces/setup'
 export {
+  freeColor,
+  isSignedIn,
+  loginsToCheck,
+  newAgentAccounts,
+  newAgentRows,
+  newWorkspaceLacks,
+  withNewAgent,
+} from './workspaces/new'
+export type { NewAgentRow, NewAgents } from './workspaces/new'
+export {
   WORKSPACE_COLORS,
   isWorkspaceColor,
   tint,
@@ -124,6 +180,7 @@ export {
   groupPullRequests,
   pullGroupOf,
   pullNumberOf,
+  pullStatus,
   pullsNeedingMe,
   renderReviewTemplate,
   repoNameOf,
@@ -131,9 +188,54 @@ export {
   reviewVarsOf,
   searchPullRequests,
 } from './review/pulls'
-export type { PullGroup, PullGroupId, ReviewVar, ReviewVars } from './review/pulls'
+export type { PullGroup, PullGroupId, PullTone, ReviewVar, ReviewVars } from './review/pulls'
 export { workspaceFolderPaths } from './workspaces/setup'
 export type { NewWorkspace, WorkspaceEdit } from './workspaces/setup'
+export {
+  EMPTY_INTEGRATION_FORM,
+  INTEGRATION_AGENTS,
+  agentTakesPreset,
+  agentTakesTransport,
+  draftOf,
+  draftProblem,
+  editOf,
+  formFromPreset,
+  formProblem,
+  integrationNameFix,
+  groupIntegrations,
+  integrationAccounts,
+  integrationCanLogin,
+  integrationDetail,
+  integrationMark,
+  integrationStatusLabel,
+  integrationsKey,
+  isIntegrationAgent,
+  parseIntegrationJson,
+  specFromForm,
+  splitArgs,
+  transportsFor,
+} from './integrations/integrations'
+export type {
+  IntegrationAgent,
+  ArgDraft,
+  IntegrationDraft,
+  IntegrationForm,
+  KeyValue,
+  ValueDraft,
+} from './integrations/integrations'
+export {
+  applicable,
+  firstWay,
+  isRequirementBusy,
+  missingRequirements,
+  requirementLine,
+  requirementsOf,
+  specOnMachine,
+} from './integrations/requirements'
+export { integrationApp, integrationBrand } from './integrations/brand'
+export type { BrandHints, IntegrationBrand } from './integrations/brand'
+export { INTEGRATION_CATALOG, integrationPreset } from './integrations/catalog'
+export type { IntegrationAuth, IntegrationPreset, PresetParam } from './integrations/catalog'
 
 export type { Transport } from './transport/transport'
 export type { RelayConfig } from './transport/relay-transport'

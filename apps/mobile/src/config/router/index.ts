@@ -19,6 +19,12 @@ export const routes = {
     usage: '/workspace/[name]/usage',
     file: '/workspace/[name]/file',
     diff: '/workspace/[name]/diff',
+    reviews: '/workspace/[name]/reviews',
+    pull: '/workspace/[name]/pull',
+    accounts: '/accounts',
+    account: '/account/[name]',
+    integrations: '/integrations',
+    integration: '/integration/[key]',
   },
   pairing: {
     pair: '/pair',

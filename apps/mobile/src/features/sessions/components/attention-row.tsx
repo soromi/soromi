@@ -1,15 +1,14 @@
-import { sessionStatus } from '@soromi/core'
 import { useCallback } from 'react'
 import { Pressable, View } from 'react-native'
 
 //Components
-import { Icon, StatusDot, Text } from '@/components'
+import { StatusDot, Text } from '@/components'
 
 //Config
 import { defineStyles, useThemedStyles } from '@/config/theme'
 
-//Constants
-import { SESSIONS } from '../constants/sessions'
+//Components
+import { WorkspaceChip } from './chip'
 
 //Helpers
 import { getSessionLine } from '../helpers'
@@ -23,7 +22,7 @@ import type { AttentionRowProps } from '../types'
 
 /**
  * A session that needs the person, at the top of the home: its status, its name, the workspace it
- * is in and what it is waiting for. Opens its conversation; a long press asks for its menu.
+ * is in (its colour too) and what it is waiting for. Opens its conversation; a long press asks for its menu.
  */
 export const AttentionRow = (props: AttentionRowProps) => {
   const styles = useThemedStyles(makeStyles)
@@ -42,16 +41,16 @@ export const AttentionRow = (props: AttentionRowProps) => {
       onPress={item.handleOpen}
       onLongPress={item.handleLongPress}
     >
-      <StatusDot status={sessionStatus(session)} />
+      <StatusDot status={props.item.status} />
       <View style={styles.text}>
         <Text variant="title" numberOfLines={1}>
           {item.name}
         </Text>
         <Text variant="bodySm" tone="muted" numberOfLines={1}>
-          {`${props.item.workspace}${SESSIONS.separator}${getSessionLine(session, props.now)}`}
+          {getSessionLine(session, props.item.status, props.now)}
         </Text>
       </View>
-      <Icon name="chevron-right" size={16} />
+      <WorkspaceChip name={props.item.workspace} color={props.item.color} />
     </Pressable>
   )
 }

@@ -434,6 +434,8 @@ async fn add(
             agent,
             account,
             folders: None,
+            accounts: None,
+            color: None,
         }
     };
     let (workspace, warning) = client

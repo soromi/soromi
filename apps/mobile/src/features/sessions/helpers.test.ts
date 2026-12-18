@@ -3,6 +3,8 @@ import { expect, test } from 'vitest'
 import {
   findOpened,
   getAttention,
+  getClosable,
+  getFinished,
   getOtherView,
   getRowKey,
   getSessionCount,
@@ -10,9 +12,10 @@ import {
   getSessionLine,
   getSessionName,
   getTally,
-  getUsageLabel,
   isSeen,
   toCardRows,
+  toDayGroups,
+  toPeaks,
   toSections,
 } from './helpers'
 
@@ -63,12 +66,14 @@ test('a workspace is summed up by its sessions at work and its finished ones', (
     session('a', 'thinking'),
     session('b', 'waiting-input'),
     session('c', 'blocked'),
-    session('d', 'done'),
+    { ...session('d'), updated: 20 },
     session('e', 'idle'),
   ]
 
-  expect(getTally(sessions)).toEqual({ running: 3, review: 1 })
-  expect(getTally([session('e')])).toEqual({ running: 0, review: 0 })
+  // Finished is a turn that ended since the session was last in view here.
+  expect(getTally(sessions, { d: 10 })).toEqual({ running: 3, review: 1 })
+  expect(getTally(sessions, { d: 20 })).toEqual({ running: 3, review: 0 })
+  expect(getTally([session('e')], {})).toEqual({ running: 0, review: 0 })
 })
 
 test('the session that appears after asking for one is the new one, if it comes soon', () => {
@@ -117,18 +122,20 @@ test('a workspace says how many sessions it has', () => {
 
 test('what needs the person comes from every workspace, the stuck first', () => {
   const web = workspace('web', [
-    session('a', 'done'),
+    { ...session('a'), updated: 20 },
     session('b', 'idle'),
     session('c', 'thinking'),
   ])
   const api = workspace('api', [session('d', 'waiting-input'), session('e', 'blocked')])
 
-  const found = getAttention([web, api])
+  const found = getAttention([web, api], { a: 10 })
 
   expect(found.map((one) => one.session.id)).toEqual(['e', 'd', 'a'])
   expect(found.map((one) => one.workspace)).toEqual(['api', 'api', 'web'])
   expect(found[2].peers).toBe(web.sessions)
-  expect(getAttention([workspace('quiet', [session('f')])])).toEqual([])
+  expect(found[2].color).toMatch(/^#/)
+  expect(getFinished(found).map((one) => one.id)).toEqual(['a'])
+  expect(getAttention([workspace('quiet', [session('f')])], {})).toEqual([])
 })
 
 test('the header offers the view that is not showing', () => {
@@ -140,28 +147,85 @@ test('a session whose turn is over counts as working while its background agents
   const agents = [{ name: 'explore', status: 'thinking' as Status, started_at: null }]
   const resting = { ...session('a', 'done'), subagents: agents }
 
-  expect(getSessionDetail(resting)).toBe('1 agent working in the background')
-  expect(getTally([resting])).toEqual({ running: 1, review: 0 })
+  expect(getSessionDetail(resting, 'done')).toBe('1 agent working in the background')
+  expect(getTally([resting], {})).toEqual({ running: 1, review: 0 })
   // While its own turn runs it says what that is doing, as ever.
-  expect(getSessionDetail({ ...session('a', 'thinking'), subagents: agents })).toBe('Working…')
+  expect(getSessionDetail({ ...session('a', 'thinking'), subagents: agents }, 'thinking')).toBe(
+    'Working…',
+  )
 })
 
-test('the usage row says each agent and its percent', () => {
-  expect(
-    getUsageLabel([
-      { agent: 'claude', windows: [{ label: '5h', percent: 9.2 }] },
-      { agent: 'codex', windows: [{ label: '5h', percent: 61.5 }] },
-    ]),
-  ).toBe('Usage: Claude 9%, Codex 62%')
-  expect(getUsageLabel([])).toBe('Usage')
+test('a workspace says the fullest window of each agent it runs', () => {
+  const usage = (account: string, agent: string, ...percents: number[]) => ({
+    account,
+    agent,
+    signedIn: true,
+    usage: { agent, windows: percents.map((percent) => ({ label: '5h', percent })) },
+  })
+  const logins = [
+    { account: 'work', agent: 'claude' },
+    { account: 'home', agent: 'claude' },
+    { account: 'work', agent: 'codex' },
+  ]
+  const read = [
+    usage('work', 'claude', 9, 41.6),
+    usage('home', 'claude', 12),
+    usage('other', 'claude', 99),
+    usage('work', 'codex'),
+  ]
+
+  expect(toPeaks(read, logins)).toEqual([{ agent: 'claude', percent: 42 }])
+})
+
+test('sessions are grouped by day, the older ones folded until they are opened', () => {
+  const now = Math.floor(new Date(2026, 10, 20, 12).getTime() / 1000)
+  const day = 86_400
+  const sessions = [
+    { ...session('old'), updated: now - 30 * day },
+    { ...session('today'), updated: now - 60 },
+    { ...session('queued'), updated: now - 30 * day, queued: [{ id: 'q', text: 'x', files: [] }] },
+    { ...session('week'), updated: now - 2 * day },
+  ] as SessionSummary[]
+  const seen = Object.fromEntries(sessions.map((one) => [one.id, now]))
+
+  const groups = toDayGroups(sessions, seen, now, 1, {})
+  expect(groups.map((group) => [group.id, group.open, group.data.length])).toEqual([
+    ['today', true, 1],
+    ['week', true, 1],
+    ['older', false, 0],
+  ])
+  // Nothing of today's is offered to be closed, nor what has messages waiting to go.
+  expect(groups.map((group) => group.closable.map((one) => one.id))).toEqual([
+    [],
+    ['week'],
+    ['old'],
+  ])
+  expect(toDayGroups(sessions, seen, now, 2, { older: false })[2].data).toHaveLength(1)
+  expect(getClosable([session('b', 'blocked')], {})).toEqual([])
+})
+
+test('pinned sessions come first, open, and are not offered to be closed all at once', () => {
+  const now = Math.floor(new Date(2026, 10, 20, 12).getTime() / 1000)
+  const sessions = [
+    { ...session('today'), updated: now - 60 },
+    { ...session('kept'), updated: now - 90 * 86_400, pinned: now - 10 },
+  ] as SessionSummary[]
+
+  const groups = toDayGroups(sessions, {}, now, 1, {})
+  expect(groups.map((group) => [group.id, group.label, group.open, group.closable])).toEqual([
+    ['pinned', 'Pinned', true, []],
+    ['today', 'Today', true, []],
+  ])
 })
 
 test('a session says how long ago it changed, unless it is at work now', () => {
   const now = 1_700_010_000
-  expect(getSessionLine({ ...session('a', 'done'), updated: now - 2 * 3600 }, now)).toBe(
+  expect(getSessionLine({ ...session('a', 'done'), updated: now - 2 * 3600 }, 'done', now)).toBe(
     'Finished · 2h ago',
   )
-  expect(getSessionLine({ ...session('a', 'thinking'), updated: now - 60 }, now)).toBe('Working…')
+  expect(getSessionLine({ ...session('a', 'thinking'), updated: now - 60 }, 'thinking', now)).toBe(
+    'Working…',
+  )
   // Not changed since the computer started: no time to say.
-  expect(getSessionLine(session('a', 'done'), now)).toBe('Finished')
+  expect(getSessionLine(session('a', 'done'), 'done', now)).toBe('Finished')
 })

@@ -31,15 +31,19 @@ pub fn turn_command(
         PermissionMode::BypassPermissions => {
             args.push("--dangerously-bypass-approvals-and-sandbox".to_string());
         }
+        // As a config override, not `--sandbox`: `exec resume` takes no `--sandbox` flag, so a
+        // resumed turn given one is refused, while `-c` is taken by both `exec` and `exec resume`.
         _ => {
-            args.push("--sandbox".to_string());
-            args.push("workspace-write".to_string());
+            args.push("-c".to_string());
+            args.push("sandbox_mode=\"workspace-write\"".to_string());
         }
     }
-    // Always pin the model. With no model chosen (the GUI's "Default"), launch the current flagship,
-    // GPT-6 Astra — the explicit default, matching how Claude resolves its own "Default".
-    args.push("-m".to_string());
-    args.push(model.unwrap_or("gpt-6-astra").to_string());
+    // With no model chosen (the GUI's "Default"), none is named: Codex starts with the account's
+    // own default (`model` in its config.toml), else its built-in one.
+    if let Some(model) = model {
+        args.push("-m".to_string());
+        args.push(model.to_string());
+    }
     if let Some(effort) = effort {
         args.push("-c".to_string());
         args.push(format!("model_reasoning_effort=\"{effort}\""));
@@ -50,9 +54,14 @@ pub fn turn_command(
 
 /// Parses one `codex exec --json` event line into a [`ChatFrame`].
 pub fn parse_chat_frame(line: &str) -> ChatFrame {
-    let Ok(value) = serde_json::from_str::<Value>(line) else {
-        return ChatFrame::Ignore;
-    };
+    match serde_json::from_str::<Value>(line) {
+        Ok(value) => frame_of(&value),
+        Err(_) => ChatFrame::Ignore,
+    }
+}
+
+/// [`parse_chat_frame`], of an event already read.
+pub fn frame_of(value: &Value) -> ChatFrame {
     match value.get("type").and_then(Value::as_str) {
         // The thread id is Codex's conversation id — capture it so later turns `resume` it.
         Some("thread.started") => value
@@ -71,7 +80,11 @@ pub fn parse_chat_frame(line: &str) -> ChatFrame {
 
 /// The turn's context size from a `turn.completed` frame (input + cached tokens), for the meter.
 pub fn context_tokens(line: &str) -> Option<Option<u32>> {
-    let value: Value = serde_json::from_str(line).ok()?;
+    context_tokens_of(&serde_json::from_str(line).ok()?)
+}
+
+/// [`context_tokens`], of an event already read.
+pub fn context_tokens_of(value: &Value) -> Option<Option<u32>> {
     if value.get("type").and_then(Value::as_str) != Some("turn.completed") {
         return None;
     }
@@ -170,5 +183,28 @@ mod tests {
         assert_eq!(&args[1..3], ["resume", "t1"]);
         assert!(args.contains(&"--json".to_string()));
         assert_eq!(args.last().unwrap(), "hi");
+    }
+
+    #[test]
+    fn a_resumed_turn_sets_the_sandbox_through_config() {
+        // `codex exec resume` has no `--sandbox` flag: the sandbox goes in as a config override,
+        // which both a fresh and a resumed turn accept.
+        for resume_id in [None, Some("t1")] {
+            let args = turn_command("hi", resume_id, None, None, PermissionMode::Default);
+            assert!(!args.contains(&"--sandbox".to_string()));
+            assert!(
+                args.windows(2)
+                    .any(|w| w == ["-c", "sandbox_mode=\"workspace-write\""])
+            );
+        }
+        let bypass = turn_command(
+            "hi",
+            Some("t1"),
+            None,
+            None,
+            PermissionMode::BypassPermissions,
+        );
+        assert!(bypass.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
+        assert!(!bypass.iter().any(|arg| arg.starts_with("sandbox_mode")));
     }
 }

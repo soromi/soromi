@@ -1,12 +1,16 @@
 // The IPC surface the renderer's host layer (`packages/gui/src/lib/host.ts`) calls through the
 // preload bridge (`packages/gui/src/lib/host.ts`).
 
-import { app, dialog, ipcMain, shell } from 'electron'
+import { isAbsolute } from 'node:path'
+import { app, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { applyAppearance, isAppearance } from './appearance'
 import { markQuitting } from './lifecycle'
 import { showNativeNotification } from './notifications'
 import { isHere } from './presence'
 import { getMainWindow, showMainWindow } from './window'
+
+/** Icons already drawn, by the app's path: the page asks again each time it shows one. */
+const appIcons = new Map<string, string>()
 
 export function registerIpcHandlers(): void {
   ipcMain.handle('quit', () => {
@@ -27,6 +31,23 @@ export function registerIpcHandlers(): void {
   ipcMain.handle('open-external', (_event, url: string) => shell.openExternal(url))
 
   ipcMain.handle('reveal', (_event, target: string) => shell.showItemInFolder(target))
+
+  // The icon of an app on this computer, for what is part of it. Nothing but an app's is given.
+  ipcMain.handle('app-icon', async (_event, target: unknown) => {
+    if (process.platform !== 'darwin' || typeof target !== 'string') return null
+    if (!isAbsolute(target) || !target.endsWith('.app')) return null
+    const drawn = appIcons.get(target)
+    if (drawn) return drawn
+    try {
+      const icon = await nativeImage.createThumbnailFromPath(target, { width: 128, height: 128 })
+      if (icon.isEmpty()) return null
+      const url = icon.toDataURL()
+      appIcons.set(target, url)
+      return url
+    } catch {
+      return null
+    }
+  })
 
   ipcMain.handle('focus-window', () => showMainWindow())
 

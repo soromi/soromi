@@ -23,7 +23,7 @@ import { getHeaderTitle } from '@/features/layout/helpers'
 //Hooks
 import { useConversations } from '@/features/conversations/hooks/use-conversations'
 import { useResume } from '@/features/conversations/hooks/use-resume'
-import { useOpenSession } from '@/features/sessions/hooks/use-open-session'
+import { useOpenSession } from '@/hooks/use-open-session'
 
 //State
 import { useLinkOnline } from '@/states/link/link.state.hook'

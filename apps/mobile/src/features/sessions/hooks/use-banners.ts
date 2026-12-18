@@ -6,7 +6,7 @@ import { AppState } from 'react-native'
 import { isSeen } from '../helpers'
 
 //Hooks
-import { useOpenSession } from './use-open-session'
+import { useOpenSession } from '@/hooks/use-open-session'
 
 //Services
 import { AnswerService } from '@/services/answers'

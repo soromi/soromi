@@ -113,8 +113,36 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_else(|| "Browser".to_string())
 }
 
-/// The browser's version, as it says it (`Google Chrome 131.0.6778.86` gives `131.0.6778.86`).
+/// The version each browser said it was, with when its executable was last changed: asking means
+/// running it, and the browsers are looked for every time a client connects. One that is updated
+/// has a new executable, and is asked again.
+static VERSIONS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, String)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The browser's version, asked of it once for each build of it that is found.
 fn version_of(path: &Path) -> Option<String> {
+    let modified = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    if let Some(modified) = modified
+        && let Ok(versions) = VERSIONS.lock()
+        && let Some((known, version)) = versions.get(path)
+        && *known == modified
+    {
+        return Some(version.clone());
+    }
+    let version = ask_version(path)?;
+    if let Some(modified) = modified
+        && let Ok(mut versions) = VERSIONS.lock()
+    {
+        versions.insert(path.to_path_buf(), (modified, version.clone()));
+    }
+    Some(version)
+}
+
+/// The browser's version, as it says it (`Google Chrome 131.0.6778.86` gives `131.0.6778.86`).
+fn ask_version(path: &Path) -> Option<String> {
     let mut child = Command::new(path)
         .arg("--version")
         .stdin(Stdio::null())

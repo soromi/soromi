@@ -1,4 +1,10 @@
-import type { DirEntry, GitStatusInfo, ServerMessage } from '@soromi/protocol'
+import type {
+  DirEntry,
+  GitStatusInfo,
+  PullRequestDetail,
+  PullRequestSummary,
+  ServerMessage,
+} from '@soromi/protocol'
 
 /** A file as the daemon read it. */
 export type FileContent = {
@@ -49,6 +55,28 @@ export type WorkspaceGit = {
   folder: Record<string, string>
   /** The folders of each workspace that are repositories, as the computer last listed them. */
   repos: Record<string, string[]>
+}
+
+/** A repository's pull requests that concern the person, as GitHub's tool on the computer listed
+ * them, or why it could not. */
+export type PullList = {
+  /** `owner/name`, once GitHub has said. */
+  repo?: string
+  pulls: PullRequestSummary[]
+  error?: string
+}
+
+/** One pull request in full, or why it could not be had. */
+export type PullState = {
+  detail?: PullRequestDetail
+  error?: string
+}
+
+export type WorkspaceReviews = {
+  /** By `repoKey(workspace, folder)`. */
+  lists: Record<string, PullList>
+  /** The ones opened, by `getPullKey`. */
+  details: Record<string, PullState>
 }
 
 export type WorkspaceGroups = {
@@ -108,6 +136,8 @@ export type WorkspaceActions = {
     staged: boolean,
     diff: DiffContent,
   ) => void
+  setPulls: (workspace: string, folder: string, list: PullList) => void
+  setPull: (workspace: string, folder: string, number: number, state: PullState) => void
   /** The terminals kept from the last time the app ran. */
   selectShell: (workspace: string, id: string) => void
   selectBrowserTab: (workspace: string, id: string) => void
@@ -129,6 +159,7 @@ export type WorkspaceType = {
   tree: WorkspaceTree
   files: WorkspaceFiles
   git: WorkspaceGit
+  reviews: WorkspaceReviews
   groups: WorkspaceGroups
   renames: WorkspaceRenames
   shells: WorkspaceShells

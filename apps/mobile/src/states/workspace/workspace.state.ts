@@ -8,6 +8,7 @@ import {
   getDiffKey,
   getFileKey,
   getParentPath,
+  getPullKey,
   isWithin,
   withoutPaths,
 } from './workspace.state.helpers'
@@ -26,6 +27,7 @@ export const WorkspaceStore = create<WorkspaceType>()((set) => ({
   tree: { listings: {}, expanded: {} },
   files: { contents: {}, saves: {} },
   git: { status: {}, diffs: {}, folder: {}, repos: {} },
+  reviews: { lists: {}, details: {} },
   groups: { collapsed: {} },
   renames: { to: {} },
   shells: { active: {} },
@@ -142,6 +144,20 @@ export const WorkspaceStore = create<WorkspaceType>()((set) => ({
         git: {
           ...state.git,
           diffs: { ...state.git.diffs, [getDiffKey(workspace, folder, path, staged)]: diff },
+        },
+      })),
+    setPulls: (workspace, folder, list) =>
+      set((state) => ({
+        reviews: {
+          ...state.reviews,
+          lists: { ...state.reviews.lists, [repoKey(workspace, folder)]: list },
+        },
+      })),
+    setPull: (workspace, folder, number, pull) =>
+      set((state) => ({
+        reviews: {
+          ...state.reviews,
+          details: { ...state.reviews.details, [getPullKey(workspace, folder, number)]: pull },
         },
       })),
     setFolderListing: (listing) => set({ browse: { listing } }),

@@ -100,5 +100,11 @@ export type NavigationConfig = {
     usage: ScreenOptions
     file: ScreenOptions
     diff: ScreenOptions
+    reviews: ScreenOptions
+    pull: ScreenOptions
+    accounts: ScreenOptions
+    account: ScreenOptions
+    integrations: ScreenOptions
+    integration: ScreenOptions
   }
 }

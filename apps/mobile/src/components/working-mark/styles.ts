@@ -2,10 +2,6 @@
 import { defineStyles } from '@/config/theme'
 
 export const makeStyles = defineStyles((theme) => ({
-  mark: { gap: theme.spacing.xxs, justifyContent: 'center' },
-  bar: {
-    height: 2,
-    borderRadius: theme.borderRadius.round,
-    backgroundColor: theme.surface.action,
-  },
+  mark: { flexDirection: 'row', flexWrap: 'wrap', width: 12, height: 12, gap: 1.5 },
+  pixel: { width: 3, height: 3, backgroundColor: theme.status.thinking },
 }))

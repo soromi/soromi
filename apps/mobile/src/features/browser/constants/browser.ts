@@ -35,6 +35,7 @@ export const BROWSER: BrowserConfig = {
   },
   retry: 'Try again',
   phoneUpTo: 767,
+  sharpest: 2,
   settleMs: 200,
   portsEveryMs: 5000,
 }

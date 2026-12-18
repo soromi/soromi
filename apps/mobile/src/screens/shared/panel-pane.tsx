@@ -22,6 +22,7 @@ import { useResizable } from '@/hooks/use-resizable'
 import { clampWidth, getPanelMax, getSidebarMax } from '@/hooks/use-resizable.helpers'
 
 //State
+import { useDaemonWorkspaceName } from '@/states/daemon/daemon.state.hook'
 import { usePreferencesColumn } from '@/states/preferences/preferences.state.hook'
 
 //Screens
@@ -43,6 +44,7 @@ export const PanelPane = (props: PanelPaneProps) => {
   const styles = useThemedStyles(makeStyles)
   const insets = useSafeAreaInsets()
   const window = useLayout().width
+  const workspace = useDaemonWorkspaceName(props.session)
   // The sessions column beside it, as wide as it was left.
   const sidebar = clampWidth(
     usePreferencesColumn('sidebar') ?? layout.sidebar,
@@ -78,7 +80,7 @@ export const PanelPane = (props: PanelPaneProps) => {
   // The views to move between, and the way out: the header's own icons are away while this is up.
   const bar = (
     <View style={styles.bar}>
-      <PanelTabs active={props.view} onSelect={props.onView} />
+      <PanelTabs active={props.view} workspace={workspace} onSelect={props.onView} />
       <IconButton icon="close" size="sm" label={PANEL.close} onPress={props.onClose} />
     </View>
   )

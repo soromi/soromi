@@ -20,4 +20,9 @@ export type SegmentProps = {
   option: Option
   active: boolean
   onSelect: (id: string) => void
+  /** Where it was laid out in the row. */
+  onPlace: (id: string, place: Place) => void
 }
+
+/** Where a choice is in its row, in points. */
+export type Place = { x: number; width: number }

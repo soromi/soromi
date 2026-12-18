@@ -30,7 +30,7 @@ fn ensure_notify(config_dir: &Path) -> io::Result<()> {
     doc["notify"] = toml_edit::value(program);
 
     fs::create_dir_all(config_dir)?;
-    fs::write(&path, doc.to_string())
+    crate::providers::write_config(&path, &doc.to_string())
 }
 
 /// Installs Soromi's Codex `PermissionRequest` hook into `config.toml`. Codex hooks pass JSON on
@@ -80,7 +80,7 @@ fn ensure_permission_hook(config_dir: &Path) -> io::Result<()> {
     events.push(entry);
 
     fs::create_dir_all(config_dir)?;
-    fs::write(&path, doc.to_string())
+    crate::providers::write_config(&path, &doc.to_string())
 }
 
 /// True when a Codex hook entry is one of ours (a `hooks` command running `codex-hook`).

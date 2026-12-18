@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { Text, View } from 'react-native'
 
 //Config
@@ -31,8 +32,13 @@ const ListRow = (props: ListRowProps) => {
   )
 }
 
-/** One block of a message: a paragraph, a heading, a list, a quote, code, a table or a rule. */
-export const Block = (props: BlockProps) => {
+/**
+ * One block of a message: a paragraph, a heading, a list, a quote, code, a table or a rule.
+ *
+ * Memoized on its block: a reply streaming in is read again as it grows, and gets back the same
+ * blocks for all but its last piece (see `parseMarkdown`).
+ */
+export const Block = memo((props: BlockProps) => {
   const styles = useThemedStyles(makeStyles)
   const block = props.block
 
@@ -76,7 +82,7 @@ export const Block = (props: BlockProps) => {
     default:
       return null
   }
-}
+})
 
 /** A run of blocks, one under the other. */
 export const Blocks = (props: BlocksProps) =>

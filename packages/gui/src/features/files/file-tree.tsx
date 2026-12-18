@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 //Packages
@@ -50,24 +50,42 @@ export function FileTree() {
   const [menu, setMenu] = useState<MenuTarget | null>(null)
   const [trashTarget, setTrashTarget] = useState<MenuTarget | null>(null)
 
-  // Fetch the root listing whenever it is missing: on first show, and again after the cache is
-  // cleared. Cached listings persist per workspace, so switching back is instant.
-  useEffect(() => {
-    if (active && listings?.[''] === undefined) {
-      transport.send({ type: 'list-dir', workspace: active, path: '' })
-    }
-  }, [active, listings, transport])
+  // The listings asked for and not yet answered, as `workspace\0path`: every listing that arrives
+  // runs the effects below again, and a folder still waiting for its own is not asked for twice.
+  // A new link starts over: what was asked on the old one may never be answered.
+  const asked = useRef(new Set<string>())
+  useEffect(() => transport.onOpen(() => asked.current.clear()), [transport])
 
-  // Fetch children for any directory that is expanded but not yet listed (first expand, or after
-  // the cache was cleared while it stayed open).
+  // Fetch the root listing whenever it is missing (on first show, and again after the cache is
+  // cleared), and the children of any directory that is expanded but not yet listed (first expand,
+  // or after the cache was cleared while it stayed open). Cached listings persist per workspace, so
+  // switching back is instant.
   useEffect(() => {
-    if (!active || !expanded) return
-    for (const [path, isOpen] of Object.entries(expanded)) {
-      if (isOpen && listings?.[path] === undefined) {
+    if (!active) return
+    const open = Object.entries(expanded ?? {})
+      .filter(([, isOpen]) => isOpen)
+      .map(([path]) => path)
+    for (const path of ['', ...open]) {
+      const key = `${active}\0${path}`
+      if (listings?.[path] !== undefined) {
+        // Answered: were it cleared later, it is asked for again.
+        asked.current.delete(key)
+      } else if (!asked.current.has(key)) {
+        asked.current.add(key)
         transport.send({ type: 'list-dir', workspace: active, path })
       }
     }
   }, [active, expanded, listings, transport])
+
+  const nodes = useMemo(
+    () =>
+      flattenTree({
+        listings: listings ?? {},
+        expanded: expanded ?? {},
+        selected: selectedFile,
+      }),
+    [listings, expanded, selectedFile],
+  )
 
   if (!active) {
     return (
@@ -76,12 +94,6 @@ export function FileTree() {
       </div>
     )
   }
-
-  const nodes = flattenTree({
-    listings: listings ?? {},
-    expanded: expanded ?? {},
-    selected: selectedFile,
-  })
 
   const onOpenFile = (path: string) => {
     openFile(active, path)

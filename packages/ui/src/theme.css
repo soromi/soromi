@@ -217,6 +217,16 @@
   color: var(--shiki-light) !important;
 }
 
+/* The band of light that crosses a line of shimmering text, from its right edge to its left. */
+@keyframes soromi-shimmer {
+  from {
+    background-position: 100% center;
+  }
+  to {
+    background-position: 0% center;
+  }
+}
+
 /*
  * The chat's "working" mark: the three Soromi logo bars fade in and out in a staggered pulse, so the
  * brand mark itself reads as the live activity indicator.

@@ -1,3 +1,4 @@
+import { Folder, FolderRoot } from 'lucide-react'
 import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -7,6 +8,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
   cn,
 } from '@soromi/ui'
@@ -16,9 +18,13 @@ import { useAppStore } from '@/stores/app-store'
 
 //Constants
 import { terminalTheme } from '@/config/theme'
+import { FOLDER_HEADING, FOLDER_MENU, FOLDER_ROW } from '@/shared/folder-menu'
 
 //Types
 import type { ShellSummary } from '@soromi/protocol'
+
+//Utils
+import { openExternal } from '@/lib/host'
 
 /**
  * The Terminal tab in the Explorer: ad-hoc shell terminals as sub-tabs, each rooted at a chosen
@@ -53,12 +59,16 @@ export function TerminalPanel() {
     )
   }
 
-  // Root plus each of the workspace's real folders (a folder of "." means the root itself).
+  // Root plus each of the workspace's real folders (a folder of "." means the root itself). A
+  // nested one goes by its own name, with the folders it sits in beside it.
   const folderChoices = [
-    { label: 'root', folder: '' },
+    { label: 'root', folder: '', within: '' },
     ...(workspace?.folders ?? [])
       .filter((f) => f !== '.' && f !== '')
-      .map((f) => ({ label: f.split('/').pop() ?? f, folder: f })),
+      .map((f) => {
+        const parts = f.split('/').filter(Boolean)
+        return { label: parts.pop() ?? f, folder: f, within: parts.join('/') }
+      }),
   ]
 
   const create = (folder: string) => {
@@ -173,13 +183,26 @@ export function TerminalPanel() {
                 New
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-[180px]">
+            <DropdownMenuContent align="start" className={FOLDER_MENU}>
+              <DropdownMenuLabel className={FOLDER_HEADING}>New terminal in</DropdownMenuLabel>
               {folderChoices.map((choice) => (
                 <DropdownMenuItem
                   key={choice.folder || 'root'}
+                  title={choice.folder || workspace?.root}
                   onSelect={() => create(choice.folder)}
+                  className={FOLDER_ROW}
                 >
-                  {choice.label}
+                  {choice.folder ? (
+                    <Folder className="text-[var(--soromi-text-faint)]" />
+                  ) : (
+                    <FolderRoot className="text-[var(--soromi-text-faint)]" />
+                  )}
+                  <span className="min-w-0 truncate">{choice.label}</span>
+                  {choice.within && (
+                    <span className="ml-auto min-w-0 truncate pl-3 text-[11.5px] text-[var(--soromi-text-faint)]">
+                      {choice.within}
+                    </span>
+                  )}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -203,6 +226,7 @@ export function TerminalPanel() {
               active={shell.id === shown?.id}
               theme={terminalColors}
               fontSize={12}
+              onOpenLink={openExternal}
             />
           ))
         )}

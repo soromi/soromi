@@ -17,14 +17,18 @@ import { LinkService } from '@/services/link'
 import type { QueuedLineProps } from '../types'
 
 /**
- * One queued message: its start, the pictures that go with it, and the way to send it now (it then
- * steers the running turn) or take it out of the queue.
+ * One queued message: its start, the pictures that go with it, and the ways to edit it where it is,
+ * send it now (it then steers the running turn) or take it out of the queue.
  */
 export const QueuedLine = (props: QueuedLineProps) => {
   const styles = useThemedStyles(makeStyles)
   const session = props.session
   const id = props.turn.id
   const files = props.turn.files ?? 0
+  const turn = props.turn
+  const onEdit = props.onEdit
+
+  const handleEdit = useCallback(() => onEdit(turn), [onEdit, turn])
 
   const handleSend = useCallback(
     () => LinkService.send({ type: 'chat-unqueue', session, id, send: true }),
@@ -49,6 +53,13 @@ export const QueuedLine = (props: QueuedLineProps) => {
           </Text>
         </View>
       )}
+      <IconButton
+        icon="pencil"
+        size="sm"
+        label={CHAT.queue.edit}
+        disabled={!props.enabled}
+        onPress={handleEdit}
+      />
       <Button
         size="sm"
         variant="secondary"

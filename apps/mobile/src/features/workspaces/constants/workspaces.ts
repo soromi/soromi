@@ -9,16 +9,36 @@ export const WORKSPACES: WorkspacesConfig = {
   create: {
     title: 'New workspace',
     about:
-      'Pick one or more folders on the computer, and the agent that works in them. Nothing is written to the folders.',
+      'A workspace groups the folders you work on with the agents that work on them. Nothing is written to your folders.',
     name: 'Name',
-    namePlaceholder: 'Named after its folder',
+    namePlaceholder: 'e.g. Acme - Web',
     folders: 'Folders',
-    agent: 'Agent',
-    account: 'Account',
+    agents: 'Agents',
+    agentsHint:
+      'Integrations come with the account. More agents or accounts can be added later in its settings.',
+    account: (agent) => `${agent} account`,
+    accountHint: 'Picks the account it runs under',
+    noAccount: 'Add an account',
     submit: 'Create workspace',
     pending: 'Creating…',
     importFile: 'Use its soromi.space.json',
     importHint: 'This folder describes a workspace of its own: its folders, agents and accounts.',
+  },
+  color: {
+    title: 'Color',
+    hint: 'Shows on its tile, on its sessions in Needs you, and behind its new chats.',
+    preview: 'Message the agent…',
+    height: 140,
+    custom: 'Custom color',
+  },
+  accounts: {
+    title: 'Accounts',
+    about: 'Who the agents on your computer work as.',
+    readOnly: 'Accounts are changed in Settings on the computer.',
+    logins: 'Logins',
+    noLogins: 'No logins yet.',
+    own: 'The logins of this computer’s user.',
+    signedOut: (agents) => `Sign in to ${agents}`,
   },
   folders: {
     add: 'Add folder',
@@ -38,7 +58,8 @@ export const WORKSPACES: WorkspacesConfig = {
     tabs: [
       { id: 'general', label: 'General' },
       { id: 'agents', label: 'Agents' },
-      { id: 'advanced', label: 'Advanced' },
+      { id: 'integrations', label: 'Integrations' },
+      { id: 'advanced', label: 'More' },
     ],
     name: 'Name',
     folders: 'Folders',
@@ -47,6 +68,9 @@ export const WORKSPACES: WorkspacesConfig = {
     agents: 'Agent accounts',
     agentsHint:
       'New sessions run under an agent’s default account. Remove it to make the next one the default.',
+    integrations: 'Integrations',
+    integrationsHint:
+      'They belong to the account. Connect, change or remove them in Settings on the computer.',
     defaultAccount: 'Default',
     addAccount: 'Add account',
     removeAccount: 'Remove this account',
@@ -95,6 +119,8 @@ export const WORKSPACES: WorkspacesConfig = {
   },
   signIn: {
     signedOut: 'Not signed in',
+    signedIn: 'Signed in',
+    unknown: 'Checking…',
     signingIn: 'Signing in…',
     action: 'Sign in',
     resume: 'Show',

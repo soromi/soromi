@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   contextLimit,
+  defaultModelLine,
   effortLabel,
   modelSummary,
   modelsFor,
@@ -86,5 +87,22 @@ describe('a session’s model', () => {
   it('has the context window its model lists', () => {
     expect(contextLimit(catalog, 'claude', 'big')).toBe(1_000_000)
     expect(contextLimit(catalog, 'codex', null)).toBe(200_000)
+  })
+})
+
+describe('defaultModelLine', () => {
+  const claude = modelsFor(catalog, 'claude')
+  if (!claude) throw new Error('no claude models')
+
+  it("names the account's own default, by its listed name when there is one", () => {
+    expect(defaultModelLine(claude, 'big')).toBe("Big · this account's default")
+    expect(defaultModelLine(claude, 'claude-opus-4-8[1m]')).toBe(
+      "claude-opus-4-8[1m] · this account's default",
+    )
+  })
+
+  it("falls back to the provider's own default, and says nothing while it isn't known", () => {
+    expect(defaultModelLine(claude, null)).toBe('The recommended model')
+    expect(defaultModelLine(claude, undefined)).toBeUndefined()
   })
 })

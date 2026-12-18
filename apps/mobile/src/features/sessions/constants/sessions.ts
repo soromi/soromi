@@ -33,10 +33,41 @@ export const SESSIONS: SessionsConfig = {
     workspaces: 'Workspaces',
     open: 'Opens its sessions',
   },
-  attention: { statuses: ['blocked', 'waiting-input', 'done'] },
+  attention: {
+    clear: 'Clear',
+    clearHint: 'Counts the finished ones as seen',
+    done: 'All clear',
+    doneMs: 2600,
+    height: 72,
+  },
+  search: {
+    placeholder: 'Search sessions',
+    none: 'No session matches.',
+    clear: 'Clear the search',
+  },
+  running: {
+    one: 'session running',
+    many: 'sessions running',
+    hint: 'Shows which',
+    title: 'Running now',
+    tickMs: 1000,
+  },
+  days: {
+    folded: ['older'],
+    closeAll: 'Close all',
+    confirm: {
+      title: (count) => `Close ${count} idle ${count === 1 ? 'session' : 'sessions'}?`,
+      message:
+        'They stop and leave the list. Anything running, waiting or stuck is left alone, and what was said stays under Earlier conversations.',
+      cancel: 'Cancel',
+      confirm: (count) => `Close ${count}`,
+    },
+  },
   workspace: {
     sessions: 'Sessions',
-    empty: 'No sessions yet. Start one above.',
+    empty: 'Nothing here yet',
+    emptyHint: 'Start a session above to get going.',
+    field: { width: 280, height: 110 },
     missing: 'This workspace is no longer on your computer.',
   },
   earlier: {
@@ -45,8 +76,11 @@ export const SESSIONS: SessionsConfig = {
   },
   usage: {
     label: 'Usage',
-    hint: 'How much of their plans the agents have used',
-    tones: { room: 'body', filling: 'warn', full: 'danger' },
+    hint: 'How much of their plans the accounts have used',
+  },
+  reviews: {
+    label: 'Code review',
+    hint: 'The pull requests that want something of you',
   },
   create: {
     label: 'New session',
@@ -55,6 +89,9 @@ export const SESSIONS: SessionsConfig = {
     waitMs: 10_000,
   },
   menu: {
+    pin: 'Pin to top',
+    unpin: 'Unpin',
+    pinHint: 'Keeps it at the top of its workspace, here and on your computer.',
     rename: 'Rename',
     switchTo: { chat: 'Switch to chat', terminal: 'Switch to terminal' },
     switchHint: 'It restarts in the other mode on your computer, and the conversation carries on.',

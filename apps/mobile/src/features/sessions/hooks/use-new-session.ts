@@ -8,7 +8,7 @@ import { SESSIONS } from '../constants/sessions'
 import { findOpened } from '../helpers'
 
 //Hooks
-import { useOpenSession } from './use-open-session'
+import { useOpenSession } from '@/hooks/use-open-session'
 
 //Services
 import { LinkService } from '@/services/link'

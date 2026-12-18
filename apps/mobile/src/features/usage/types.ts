@@ -1,29 +1,45 @@
-import type { UsageLevel } from '@soromi/core'
-import type { AgentUsage, UsageWindow } from '@soromi/protocol'
+import type { Login } from '@soromi/core'
+import type { LoginUsage, UsageWindow } from '@soromi/protocol'
 
 //Type
-import type { TextTone } from '@/config/theme'
+import type { SegmentedOption } from '@/components'
 
-export type AgentCardProps = {
-  usage: AgentUsage
+/** Whose usage is shown: the accounts a workspace runs under, or every one there is. */
+export type UsageScope = 'workspace' | 'all'
+
+/** An account's logins, with what each has used. */
+export type AccountUsage = { account: string; logins: LoginUsage[] }
+
+export type AccountCardProps = {
+  group: AccountUsage
   /** Unix seconds: what the windows' resets are counted from. */
   now: number
   /** Without a card of its own: on a sheet, which is one already. */
   bare?: boolean
 }
 
+export type LoginProps = {
+  login: LoginUsage
+  now: number
+}
+
+export type UsageListProps = {
+  /** The logins the workspace runs under; with none, only every account's is shown. */
+  logins: Login[]
+  now: number
+  bare?: boolean
+}
+
 export type UsageLineProps = {
   workspace: string
+  /** The session in front, whose login the line shows. */
+  session: string
 }
 
 export type UsageSheetProps = {
   visible: boolean
-  agents: AgentUsage[]
+  logins: Login[]
   now: number
-  refreshing: boolean
-  /** The link is up: a reading can be asked for. */
-  online: boolean
-  onRefresh: () => void
   onClose: () => void
 }
 
@@ -32,34 +48,19 @@ export type WindowBarProps = {
   now: number
 }
 
-export type ManagePlanProps = {
-  agent: string
-  /** The agent's page for its plan, opened in the browser. */
-  url: string
-}
-
 export type UsageConfig = {
   title: string
-  /** Under the title: whose usage it is, and where it comes from. */
-  intro: (workspace: string) => string
-  /** The header's button, for a screen reader. */
-  refresh: string
+  scopes: Array<SegmentedOption & { id: UsageScope }>
   loading: string
   /** No reading yet, and no link to ask for one. */
   offline: string
   /** The computer read nothing: no session, or no agent signed in. */
-  empty: { title: string; hint: string }
-  /** The row that opens an agent's plan page. */
-  manage: (agent: string) => string
-  /** What that row does, for a screen reader. */
-  manageHint: string
+  empty: string
   /** The sheet's button, while it can be pressed and while its reading is under way. */
   again: { label: string; busy: string }
-  /** Under a chat's box: the workspace's usage in a line. */
+  /** Under a chat's box: the session's login, and how full its fullest window is. */
   line: {
     /** What a tap does, for a screen reader. */
     hint: string
   }
-  /** The colour of a percent, by how full its window is. */
-  tones: Record<UsageLevel, TextTone>
 }

@@ -45,10 +45,7 @@ impl<'p> Reader<'p> {
         if self.is_repeat(provider, line) {
             return Default::default();
         }
-        (
-            provider.parse_transcript_line(line),
-            provider.task_signals(line),
-        )
+        provider.read_transcript_line(line)
     }
 
     /// Whether the entry on `line` was seen before; notes it if not.

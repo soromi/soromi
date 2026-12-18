@@ -9,6 +9,11 @@ import { RemoteImage } from './images'
 //Utils
 import { cn } from '../../lib/utils'
 
+// Kept out of the render so they are the same objects every time: the renderer compares them by
+// identity, and a fresh one per render would have every message draw again whenever its parent does.
+const ANIMATED = { animation: 'fadeIn', duration: 220, easing: 'ease-out', sep: 'word' } as const
+const COMPONENTS = { ...codeComponents, img: RemoteImage }
+
 export interface MarkdownProps {
   /** A complete markdown message (agent transcript prose). */
   children: string
@@ -38,9 +43,9 @@ export function Markdown({
   return (
     <Streamdown
       parseIncompleteMarkdown={incomplete}
-      animated={{ animation: 'fadeIn', duration: 220, easing: 'ease-out', sep: 'word' }}
+      animated={ANIMATED}
       isAnimating={animate}
-      components={{ ...codeComponents, img: RemoteImage }}
+      components={COMPONENTS}
       // A table is shown whole, as long as it is: the library would otherwise cap it and scroll it
       // inside the message. Its full-screen view is there for one too wide or long to read in place.
       tableMaxHeight="none"

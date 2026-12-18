@@ -1,4 +1,3 @@
-import { sessionStatus } from '@soromi/core'
 import { useCallback } from 'react'
 import { Pressable, View } from 'react-native'
 
@@ -12,6 +11,7 @@ import { defineStyles, useThemedStyles } from '@/config/theme'
 import { getSessionLine } from '../helpers'
 
 //Hooks
+import { useViewedStatus } from '@/hooks/use-viewed'
 import { useSessionItem } from '../hooks/use-session-item'
 
 //Type
@@ -25,6 +25,7 @@ import type { CardProps } from '../types'
 export const SessionCard = (props: CardProps) => {
   const styles = useThemedStyles(makeStyles)
   const session = props.session
+  const status = useViewedStatus(session)
   const item = useSessionItem(session, props.peers, props.onMenu)
 
   const getStyle = useCallback(
@@ -41,13 +42,13 @@ export const SessionCard = (props: CardProps) => {
     >
       <View style={styles.top}>
         <ProviderMark provider={session.agent} size={16} />
-        <StatusDot status={sessionStatus(session)} />
+        <StatusDot status={status} />
       </View>
       <Text variant="title" numberOfLines={1}>
         {item.name}
       </Text>
       <Text variant="bodySm" tone="muted" numberOfLines={2}>
-        {getSessionLine(session, props.now)}
+        {getSessionLine(session, status, props.now)}
       </Text>
     </Pressable>
   )

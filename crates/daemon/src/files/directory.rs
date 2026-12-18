@@ -73,17 +73,47 @@ fn is_ignored(ignore: &Gitignore, path: &Path, is_dir: bool) -> bool {
 /// Builds a gitignore matcher from the workspace root's `.gitignore` (and `.git/info/exclude`
 /// if the root is a repo). Nested `.gitignore` files below the root are not merged: this is a
 /// visual hint, not git's exact resolution.
+///
+/// A folder is listed again whenever it changes on disk, which during a build is several times a
+/// second, so the matcher built for a root is kept until one of its two files changes.
 fn build_gitignore(root: &Path) -> Gitignore {
-    let mut builder = GitignoreBuilder::new(root);
     let gitignore = root.join(".gitignore");
-    if gitignore.is_file() {
+    let exclude = root.join(".git").join("info").join("exclude");
+    let written = (modified(&gitignore), modified(&exclude));
+    if let Ok(built) = BUILT.lock()
+        && let Some((known, matcher)) = built.get(root)
+        && *known == written
+    {
+        return matcher.clone();
+    }
+    let mut builder = GitignoreBuilder::new(root);
+    if written.0.is_some() {
         let _ = builder.add(gitignore);
     }
-    let exclude = root.join(".git").join("info").join("exclude");
-    if exclude.is_file() {
+    if written.1.is_some() {
         let _ = builder.add(exclude);
     }
-    builder.build().unwrap_or_else(|_| Gitignore::empty())
+    let matcher = builder.build().unwrap_or_else(|_| Gitignore::empty());
+    if let Ok(mut built) = BUILT.lock() {
+        built.insert(root.to_path_buf(), (written, matcher.clone()));
+    }
+    matcher
+}
+
+/// When each root's ignore files were last written (`None` for one that is not there), and the
+/// matcher built from them.
+type Built = (
+    (Option<std::time::SystemTime>, Option<std::time::SystemTime>),
+    Gitignore,
+);
+static BUILT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Built>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// When a file was last written, if it is a file that is there.
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    let meta = fs::metadata(path).ok()?;
+    meta.is_file().then(|| meta.modified().ok()).flatten()
 }
 
 fn by_dirs_then_name(a: &DirEntry, b: &DirEntry) -> Ordering {

@@ -62,9 +62,13 @@ pub(super) fn notification(text: &str) -> Option<Notification<'_>> {
 
 /// Everything one line (a stream frame or a transcript entry) says about background agents.
 pub fn task_signals(line: &str) -> Vec<TaskSignal> {
-    let Ok(value) = serde_json::from_str::<Value>(line) else {
-        return Vec::new();
-    };
+    serde_json::from_str::<Value>(line)
+        .map(|value| signals_of(&value))
+        .unwrap_or_default()
+}
+
+/// [`task_signals`], of a line already read.
+pub fn signals_of(value: &Value) -> Vec<TaskSignal> {
     // A sub-agent's own conversation is interleaved with the main one. What it starts and hears
     // about is its business, and reaches the main agent through it.
     if value.get("isSidechain").and_then(Value::as_bool) == Some(true)
@@ -75,10 +79,10 @@ pub fn task_signals(line: &str) -> Vec<TaskSignal> {
         return Vec::new();
     }
     match value.get("type").and_then(Value::as_str) {
-        Some("system") => from_task_frame(&value).into_iter().collect(),
-        Some("user") => from_user(&value),
-        Some("assistant") => from_assistant(&value),
-        Some("attachment") => queued_notification(&value)
+        Some("system") => from_task_frame(value).into_iter().collect(),
+        Some("user") => from_user(value),
+        Some("assistant") => from_assistant(value),
+        Some("attachment") => queued_notification(value)
             .and_then(ended)
             .into_iter()
             .collect(),

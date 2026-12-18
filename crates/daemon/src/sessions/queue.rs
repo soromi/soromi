@@ -56,6 +56,32 @@ impl TurnQueues {
         turn
     }
 
+    /// Changes what a queued message says, keeping its place and its files. Returns whether it was
+    /// still there to change.
+    pub fn edit(&mut self, session: &str, id: &str, text: String) -> bool {
+        match self
+            .queues
+            .get_mut(session)
+            .and_then(|queue| queue.turns.iter_mut().find(|turn| turn.id == id))
+        {
+            Some(turn) => {
+                turn.text = text;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The whole of a queued message (a summary carries only its start).
+    pub fn text(&self, session: &str, id: &str) -> Option<String> {
+        self.queues
+            .get(session)?
+            .turns
+            .iter()
+            .find(|turn| turn.id == id)
+            .map(|turn| turn.text.clone())
+    }
+
     /// The message to send now that a turn has ended: the oldest, unless the queue is held.
     pub fn next(&mut self, session: &str) -> Option<Queued> {
         let queue = self.queues.get_mut(session)?;
@@ -106,10 +132,14 @@ impl TurnQueues {
         let turns = queue
             .turns
             .iter()
-            .map(|turn| QueuedTurn {
-                id: turn.id.clone(),
-                text: preview(&turn.text),
-                files: u32::try_from(turn.files.len()).unwrap_or(u32::MAX),
+            .map(|turn| {
+                let text = preview(&turn.text);
+                QueuedTurn {
+                    id: turn.id.clone(),
+                    cut: text != turn.text,
+                    text,
+                    files: u32::try_from(turn.files.len()).unwrap_or(u32::MAX),
+                }
             })
             .collect();
         (turns, queue.paused)
@@ -182,7 +212,35 @@ mod tests {
         assert_eq!(turns[0].files, 1);
         assert_eq!(turns[0].text.chars().count(), PREVIEW_CHARS + 1);
         assert!(turns[0].text.ends_with('…'));
+        assert!(turns[0].cut);
         assert!(queues.forget("s1"));
         assert!(!queues.forget("s1"));
+    }
+
+    #[test]
+    fn a_queued_message_is_changed_where_it_is_with_its_files() {
+        let mut queues = TurnQueues::default();
+        let file = ChatFile {
+            media_type: "image/png".into(),
+            data: String::new(),
+            filename: Some("a.png".into()),
+            deferred: false,
+        };
+        queues.push("s1", "first".into(), Vec::new());
+        let second = queues.push("s1", "secnod".into(), vec![file]);
+        queues.push("s1", "third".into(), Vec::new());
+
+        assert!(queues.edit("s1", &second, "second, fixed".into()));
+        assert_eq!(queues.text("s1", &second).as_deref(), Some("second, fixed"));
+        let (turns, _) = queues.summary("s1");
+        assert_eq!(turns[1].text, "second, fixed");
+        assert!(!turns[1].cut);
+        assert_eq!(turns[1].files, 1);
+
+        // Sent meanwhile: nothing left to change.
+        queues.next("s1");
+        assert_eq!(queues.next("s1").unwrap().text, "second, fixed");
+        assert!(!queues.edit("s1", &second, "too late".into()));
+        assert_eq!(queues.text("s1", &second), None);
     }
 }

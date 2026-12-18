@@ -1,3 +1,4 @@
+import { pullsNeedingMe } from '@soromi/core'
 import { useMemo } from 'react'
 import { View } from 'react-native'
 
@@ -9,6 +10,9 @@ import { PanelTab } from './tab'
 
 //Constants
 import { PANEL } from '../constants/panel'
+
+//Hooks
+import { usePulls } from '@/hooks/use-pulls'
 
 //State
 import { useDaemonBrowserEnabled } from '@/states/daemon/daemon.state.hook'
@@ -25,6 +29,8 @@ import type { TabsProps } from '../types'
 export const PanelTabs = (props: TabsProps) => {
   const styles = useThemedStyles(makeStyles)
   const browserOn = useDaemonBrowserEnabled()
+  const pulls = usePulls(props.workspace ?? '').list
+  const wanted = useMemo(() => pullsNeedingMe(pulls?.pulls ?? []) > 0, [pulls])
   const views = useMemo(
     () => (browserOn ? PANEL.views : PANEL.views.filter((view) => view.id !== 'browser')),
     [browserOn],
@@ -37,6 +43,7 @@ export const PanelTabs = (props: TabsProps) => {
           key={option.id}
           option={option}
           active={option.id === props.active}
+          marked={option.id === 'review' && wanted}
           onSelect={props.onSelect}
         />
       ))}

@@ -21,12 +21,15 @@ export function OverlayShell({
   title,
   extra,
   nav,
+  footer,
   children,
 }: {
   icon?: ReactNode
   title?: ReactNode
   extra?: ReactNode
   nav?: ReactNode
+  /** A bar under the whole screen, when there is something to decide. */
+  footer?: ReactNode
   children: ReactNode
 }) {
   const popOverlay = useAppStore((s) => s.popOverlay)
@@ -81,6 +84,7 @@ export function OverlayShell({
       ) : (
         children
       )}
+      {footer}
     </div>
   )
 }
@@ -126,7 +130,7 @@ export function OverlayNavItem({
     >
       <span
         className={cn(
-          'inline-flex',
+          'inline-flex w-[18px] flex-none justify-center',
           active
             ? danger
               ? 'text-[var(--soromi-danger-soft)]'

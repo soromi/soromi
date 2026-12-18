@@ -1,4 +1,4 @@
-import { agentLogKey, contextLimit } from '@soromi/core'
+import { agentLogKey, contextLimit, workspaceColor } from '@soromi/core'
 import { useStore } from 'zustand'
 
 //State
@@ -15,6 +15,14 @@ export const useDaemonWorkspaces = () => useStore(DaemonStore, (state) => state.
  */
 export const useDaemonWorkspace = (name: string) =>
   useStore(DaemonStore, (state) => state.workspaces.find((workspace) => workspace.name === name))
+
+/**
+ * @description A workspace's colour: the one chosen for it, or the one its name comes to
+ */
+export const useDaemonWorkspaceColor = (name: string) =>
+  useStore(DaemonStore, (state) =>
+    workspaceColor(name, state.workspaces.find((workspace) => workspace.name === name)?.color),
+  )
 
 /**
  * @description Whether the first workspace list has arrived
@@ -88,13 +96,6 @@ export const useDaemonBrowserFailure = (tab: string) =>
  * @description The ports something on the computer listens on, as last asked
  */
 export const useDaemonLocalPorts = () => useStore(DaemonStore, (state) => state.localPorts)
-
-/**
- * @description The plan usage of a workspace's agents, as the computer last read it; `undefined`
- * until it answers
- */
-export const useDaemonUsage = (workspace: string) =>
-  useStore(DaemonStore, (state) => state.usage[workspace])
 
 /**
  * @description What a watched background agent of a session did, as far as the daemon has sent
@@ -190,6 +191,13 @@ export const useDaemonStreaming = (id: string) =>
   useStore(DaemonStore, (state) => state.chatDelta[id] ?? '')
 
 /**
+ * @description Whether a reply is streaming in for a session: changes when one starts and when it
+ * ends, not as it grows
+ */
+export const useDaemonReplying = (id: string) =>
+  useStore(DaemonStore, (state) => (state.chatDelta[id] ?? '') !== '')
+
+/**
  * @description Tool calls in a session waiting to be allowed or denied
  */
 export const useDaemonApprovals = (id: string) =>
@@ -223,3 +231,19 @@ export const useDaemonControlHolder = () => useStore(DaemonStore, (state) => sta
  */
 export const useDaemonInControl = () =>
   useStore(DaemonStore, (state) => state.controlHolder === null)
+
+/**
+ * @description The message a review opens with as the person wrote it: `null` for Soromi's own,
+ * `undefined` until the daemon has said
+ */
+export const useDaemonReviewTemplate = () => useStore(DaemonStore, (state) => state.reviewTemplate)
+
+/**
+ * @description Which logins (`loginKey`) are signed in, as far as the daemon has checked
+ */
+export const useDaemonProviderStatus = () => useStore(DaemonStore, (state) => state.providerStatus)
+
+/**
+ * @description How each login's sign-in (`loginKey`) is going
+ */
+export const useDaemonSignIns = () => useStore(DaemonStore, (state) => state.signIns)

@@ -7,10 +7,14 @@ import { pathToFileURL } from 'node:url'
 import { type BrowserWindow, net, protocol } from 'electron'
 import { DEV_SERVER_URL, IS_DEV, RENDERER_DIST } from './paths'
 
-/** Registers `app://` as a privileged (standard, secure) scheme. Must run before the app is ready. */
+/** Registers `app://` as a privileged (standard, secure) scheme. Must run before the app is ready.
+ *  `codeCache` lets the page's compiled scripts be kept between launches, as they are for a site. */
 export function registerRendererScheme(): void {
   protocol.registerSchemesAsPrivileged([
-    { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+    {
+      scheme: 'app',
+      privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true },
+    },
   ])
 }
 

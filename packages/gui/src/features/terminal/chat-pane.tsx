@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 //Packages
-import { deferredFiles, useClientStore, workspaceColor } from '@soromi/client'
+import {
+  deferredFiles,
+  savedModelOf,
+  useClientStore,
+  useSavedModels,
+  workspaceColor,
+} from '@soromi/client'
 import { cn } from '@soromi/ui'
-import { ChatView, contextLimitFor } from '@soromi/ui/chat'
+import { ChatView, contextLimitFor, StreamingTail } from '@soromi/ui/chat'
 
 //Store
 import { useAppStore } from '@/stores/app-store'
@@ -40,7 +46,6 @@ export function ChatPane({
 }) {
   const events = useClientStore((s) => s.chat[session])
   const cursor = useClientStore((s) => s.chatCursor[session])
-  const streaming = useClientStore((s) => s.chatDelta[session])
   const approvals = useClientStore((s) => s.chatApproval[session])
   const canLoadEarlier = useClientStore((s) => s.chatEarlier[session] ?? false)
   const commands = useClientStore((s) => s.commands[session])
@@ -64,6 +69,14 @@ export function ChatPane({
   // Subscribe to the catalog signal: the model catalog lives in @soromi/ui (outside React), so a
   // bump re-renders this pane when it lands, updating the model picker and the context meter.
   void useClientStore((s) => s.modelCatalogVersion)
+  // What "Default" runs for this session's login: the account's own default model, if it has one.
+  const login = useMemo(
+    () =>
+      summary?.agent && summary.account ? [{ agent: summary.agent, account: summary.account }] : [],
+    [summary?.agent, summary?.account],
+  )
+  const { saved } = useSavedModels(login)
+  const savedModel = login[0] ? savedModelOf(saved, login[0]) : undefined
   // The model's context window, for the "context filling up" banner — from the provider's catalog.
   const contextLimit = contextLimitFor(summary?.agent, summary?.model ?? null)
 
@@ -112,7 +125,7 @@ export function ChatPane({
     <div className={cn('absolute inset-0', !active && 'hidden')}>
       <ChatView
         events={events ?? []}
-        streaming={streaming}
+        tail={<LiveTail session={session} />}
         working={working}
         workingSince={workingSince}
         disabled={!inControl}
@@ -128,6 +141,8 @@ export function ChatPane({
         queued={summary?.queued}
         queuePaused={summary?.queuePaused}
         onUnqueue={(id, send) => transport.send({ type: 'chat-unqueue', session, id, send })}
+        onEditQueued={(id, text) => transport.send({ type: 'chat-edit-queued', session, id, text })}
+        loadQueuedText={(id) => queuedText(transport, session, id)}
         onStop={() => transport.send({ type: 'chat-interrupt', session })}
         subagents={summary?.subagents ?? []}
         onOpenAgent={(agent) => agent.id && openAgent(session, agent.id, agent.name)}
@@ -153,6 +168,7 @@ export function ChatPane({
         onHandOver={(account, keep) =>
           transport.send({ type: 'hand-over-session', session, account, keep })
         }
+        savedModel={savedModel}
         contextTokens={summary?.context_tokens ?? null}
         contextLimit={contextLimit}
         onCommand={(command) => transport.send({ type: 'chat-command', session, command })}
@@ -168,4 +184,38 @@ export function ChatPane({
       />
     </div>
   )
+}
+
+/**
+ * The reply streaming in for a session. It follows the stream here, at the leaf: a piece arrives
+ * many times a second, and read any higher up it would draw the pane and its composer each time.
+ */
+function LiveTail({ session }: { session: string }) {
+  const streaming = useClientStore((s) => s.chatDelta[session])
+  return <StreamingTail text={streaming?.trim() ? streaming : ''} />
+}
+
+/** How long to wait for the daemon to send a queued message's whole text. */
+const QUEUED_TEXT_WAIT_MS = 5000
+
+/** All of a queued message, asked of the daemon: for editing one whose summary is cut short. */
+function queuedText(transport: Transport, session: string, id: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const stop = transport.onMessage((message) => {
+      if (message.type !== 'queued-text' || message.session !== session || message.id !== id) {
+        return
+      }
+      done()
+      resolve(message.text)
+    })
+    const timer = setTimeout(() => {
+      done()
+      reject(new Error('no answer'))
+    }, QUEUED_TEXT_WAIT_MS)
+    const done = () => {
+      clearTimeout(timer)
+      stop()
+    }
+    transport.send({ type: 'chat-queued-text', session, id })
+  })
 }

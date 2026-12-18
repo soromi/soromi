@@ -1,8 +1,9 @@
+import { workspaceColor } from '@soromi/core'
 import { useCallback, useMemo } from 'react'
 import { Pressable } from 'react-native'
 
 //Components
-import { Icon, IconButton, Text } from '@/components'
+import { IconButton, Text, WorkspaceTile } from '@/components'
 
 //Config
 import { defineStyles, useThemedStyles } from '@/config/theme'
@@ -14,6 +15,10 @@ import { WorkspaceTally } from './tally'
 //Constants
 import { SESSIONS } from '../constants/sessions'
 
+//Helpers
+import { animateFold } from '@/hooks/fold'
+import { isRunning } from '../helpers'
+
 //State
 import { useWorkspaceActions } from '@/states/workspace/workspace.state.hook'
 
@@ -22,7 +27,7 @@ import type { PressableStateCallbackType } from 'react-native'
 import type { HeadingProps } from '../types'
 
 /**
- * A workspace above its sessions in the sessions column: its name, and what its sessions are up to
+ * A workspace above its sessions in the sessions column: its tile, its name, and what its sessions are up to
  * in a glance. A tap folds the sessions away, or shows them again; its plus starts a session there,
  * and its dots offer the rest (earlier conversations, usage, settings).
  */
@@ -33,7 +38,10 @@ export const WorkspaceHeading = (props: HeadingProps) => {
   const open = props.open
   const onMore = props.onMore
 
-  const handleToggle = useCallback(() => actions.setCollapsed(name, open), [actions, name, open])
+  const handleToggle = useCallback(() => {
+    animateFold()
+    actions.setCollapsed(name, open)
+  }, [actions, name, open])
   const handleMore = useCallback(() => onMore(name), [onMore, name])
 
   const getStyle = useCallback(
@@ -51,7 +59,13 @@ export const WorkspaceHeading = (props: HeadingProps) => {
       style={getStyle}
       onPress={handleToggle}
     >
-      <Icon name={open ? 'chevron-up' : 'chevron-down'} size={16} />
+      <WorkspaceTile
+        name={name}
+        color={workspaceColor(name, props.workspace.color)}
+        names={props.names}
+        size={28}
+        running={!open && isRunning(props.workspace)}
+      />
       <Text
         variant="bodySemiBold"
         tone={open ? 'heading' : 'body'}

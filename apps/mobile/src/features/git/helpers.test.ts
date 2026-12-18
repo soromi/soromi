@@ -4,7 +4,6 @@ import {
   getAheadBehind,
   getChangeLetter,
   getDiffHref,
-  toRepoChoices,
   getLetterTone,
   toDiffItems,
   toSections,
@@ -59,13 +58,6 @@ test('a file in two groups is two rows with different keys, letters and diffs', 
     params: { name: 'ws', folder: 'api', path: 'src/b.ts', staged: '1' },
   })
   expect(getDiffHref('ws', '', unstaged)).toMatchObject({ params: { folder: '', staged: '0' } })
-})
-
-test("a workspace's repositories are offered by their folder's name", () => {
-  expect(toRepoChoices(['', 'apps/web'])).toEqual([
-    { folder: '', label: 'root' },
-    { folder: 'apps/web', label: 'web' },
-  ])
 })
 
 test('an untracked file shows U, and status letters have their colours', () => {

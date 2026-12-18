@@ -337,13 +337,13 @@ describe('liveness', () => {
     relay?.hear(WELCOME)
 
     // Nothing is asked while the link is talking.
-    vi.advanceTimersByTime(7000)
+    vi.advanceTimersByTime(14000)
     relay?.hear({ type: 'keep-awake', active: false, mode: 'off' })
-    vi.advanceTimersByTime(7000)
+    vi.advanceTimersByTime(14000)
     expect(relay?.sent.filter((message) => message.type === 'ping')).toEqual([])
 
     // Then it goes quiet: the computer fell asleep, and no socket says so.
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(2000)
     expect(relay?.sent.at(-1)?.type).toBe('ping')
     expect(transport.isOpen()).toBe(true)
     vi.advanceTimersByTime(3000)
@@ -356,7 +356,7 @@ describe('liveness', () => {
     transport.connect()
     const relay = link('relay')
     relay?.hear(WELCOME)
-    vi.advanceTimersByTime(7500)
+    vi.advanceTimersByTime(15000)
     expect(relay?.sent.at(-1)?.type).toBe('ping')
 
     // Not the pong, but proof all the same that the daemon is there.
@@ -438,7 +438,7 @@ describe('how good the link is', () => {
     link('relay')?.hear(WELCOME)
 
     // Quiet long enough to be checked.
-    vi.advanceTimersByTime(7500)
+    vi.advanceTimersByTime(15000)
     vi.advanceTimersByTime(40)
     link('relay')?.answerPing()
 

@@ -18,7 +18,7 @@ export function AboutSection() {
   return (
     <SettingsPage title="About">
       <div className="overflow-hidden rounded-[12px] border border-[var(--soromi-border)]">
-        <AboutHero fade="var(--soromi-bg-terminal)" />
+        <AboutHero />
       </div>
       <SettingsGroup>
         <SettingsRow

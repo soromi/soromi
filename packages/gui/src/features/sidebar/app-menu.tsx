@@ -93,7 +93,7 @@ export function AppMenu() {
           hideClose
           className="max-w-[380px] gap-0 overflow-hidden rounded-[16px] border-[var(--soromi-border)] bg-[var(--soromi-bg-sidebar)] p-0 [box-shadow:var(--soromi-shadow-float)]"
         >
-          <AboutHero fade="var(--soromi-bg-sidebar)" />
+          <AboutHero />
           <div className="flex flex-col items-center gap-3 px-7 pb-6 text-center">
             <p className="m-0 text-[13px] text-[var(--soromi-text-dim)] leading-[1.5]">
               A small, fast home for AI coding agents. The daemon on this computer runs them; this

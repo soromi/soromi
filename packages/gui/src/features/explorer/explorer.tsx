@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 //Packages
@@ -12,12 +12,16 @@ import { useAppStore } from '@/stores/app-store'
 import { BrowserPanel } from '@/features/browser/browser-panel'
 import { FileTree } from '@/features/files/file-tree'
 import { GitPanel } from '@/features/git/git-panel'
-import { ReviewPanel } from '@/features/review/review-panel'
 import { usePullRequestsPoll } from '@/features/review/use-pull-requests'
 import { SkillList } from '@/features/skills/skill-list'
 import { TerminalPanel } from '@/features/terminal/terminal-panel'
 
 import { ExplorerTabs } from './explorer-tabs'
+
+// The Code review tab is large and not everyone's: fetched the first time it is shown.
+const ReviewPanel = lazy(() =>
+  import('@/features/review/review-panel').then((m) => ({ default: m.ReviewPanel })),
+)
 
 /**
  * The right-hand Explorer panel: the files tree, the skills list, the git changes, the terminals or
@@ -160,7 +164,9 @@ export function Explorer() {
           ) : sidebarMode === 'review' ? (
             // Its list scrolls under its own header rows.
             <div className="flex min-h-0 flex-1 flex-col">
-              <ReviewPanel />
+              <Suspense fallback={null}>
+                <ReviewPanel />
+              </Suspense>
             </div>
           ) : (
             <div className="min-h-0 flex-1 overflow-auto px-2 pt-2 pb-3">

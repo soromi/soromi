@@ -34,6 +34,9 @@ pub struct SessionSpec {
     /// default. Persisted with the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// When it was pinned to the top of its workspace's list (Unix seconds). Absent when it isn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<u32>,
 }
 
 /// The committable descriptor at the root of a work folder (`soromi.space.json`). References

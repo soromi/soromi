@@ -34,7 +34,7 @@ import type { AttachSource, ComposerProps } from '../types'
 
 /**
  * Where the next message is written and sent, as one card: the pictures going with it, the box,
- * and under it the model, permissions and account the agent runs with. Only the device in control
+ * and under it what the agent runs as and its permissions. Only the device in control
  * can change any of it; a session that runs in a terminal gets a note instead. While the agent
  * works, a message is queued for when its turn ends rather than sent into it.
  */
@@ -126,6 +126,7 @@ export const Composer = (props: ComposerProps) => {
         />
         <Toolbar
           session={session}
+          workspace={props.workspace}
           enabled={enabled}
           working={props.working}
           filled={filled}
@@ -144,7 +145,6 @@ const makeStyles = defineStyles((theme) => ({
   root: {
     paddingHorizontal: theme.spacing.sm2,
     paddingTop: theme.spacing.sm,
-    backgroundColor: theme.surface.page,
   },
   card: {
     gap: theme.spacing.sm2,

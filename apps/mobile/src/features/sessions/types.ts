@@ -1,14 +1,7 @@
-import type { AgentOption, UsageLevel } from '@soromi/core'
-import type {
-  AgentUsage,
-  SessionMode,
-  SessionSummary,
-  Status,
-  WorkspaceSummary,
-} from '@soromi/protocol'
+import type { AgentOption, FoundSession, SessionBucket, SessionGroup } from '@soromi/core'
+import type { SessionMode, SessionSummary, Status, WorkspaceSummary } from '@soromi/protocol'
 
 //Type
-import type { TextTone } from '@/config/theme'
 import type { SessionsView } from '@/states/preferences/preferences.state.type'
 
 /** One workspace as a list section: its sessions when it is open, none when it is folded away. */
@@ -23,8 +16,24 @@ export type SessionSection = {
 export type Attention = {
   session: SessionSummary
   workspace: string
+  /** Why: stuck, waiting for an answer, or finished since it was last seen. */
+  status: Status
+  /** Its workspace's colour. */
+  color: string
   /** The other sessions of its workspace, which decide how it is named. */
   peers: SessionSummary[]
+}
+
+/** A session found by its name or its workspace's. */
+export type Found = FoundSession<SessionSummary>
+
+/** A workspace's sessions of a day, this week or before, as a section of its list. */
+export type DayGroup = SessionGroup<SessionSummary> & {
+  open: boolean
+  /** The ones closing them all would close. */
+  closable: SessionSummary[]
+  /** In rows of as many as fit. */
+  data: SessionSummary[][]
 }
 
 /** The session a menu is about. */
@@ -33,6 +42,8 @@ export type SessionTarget = {
   name: string
   /** How it runs now: what the menu offers to switch it to is the other. */
   mode: SessionMode
+  /** Whether it is pinned to the top of its workspace: the menu offers the other. */
+  pinned: boolean
 }
 
 export type RowProps = {
@@ -78,6 +89,8 @@ export type PlaceholderProps = {
 
 export type HeadingProps = {
   workspace: WorkspaceSummary
+  /** Every workspace's name, which decides the letters on each one's tile. */
+  names: string[]
   /** Whether its sessions are shown. */
   open: boolean
   /** Its dots ask for the workspace's menu. */
@@ -92,6 +105,8 @@ export type TallyProps = {
 
 export type WorkspaceRowProps = {
   workspace: WorkspaceSummary
+  /** Every workspace's name, which decides the letters on each one's tile. */
+  names: string[]
 }
 
 export type AttentionProps = {
@@ -109,6 +124,61 @@ export type AttentionRowProps = {
 
 export type LabelProps = {
   title: string
+}
+
+export type AttentionHeadProps = {
+  count: number
+  /** Whether any of them is finished, which is what can be cleared. */
+  clearable: boolean
+  onClear: () => void
+}
+
+export type SearchProps = {
+  query: string
+  onChange: (query: string) => void
+}
+
+export type FoundListProps = {
+  query: string
+  workspaces: WorkspaceSummary[]
+  now: number
+  onMenu: (target: SessionTarget) => void
+}
+
+export type FoundRowProps = {
+  found: Found
+  peers: SessionSummary[]
+  color: string
+  now: number
+  onMenu: (target: SessionTarget) => void
+}
+
+export type DayHeadingProps = {
+  group: DayGroup
+  onToggle: (group: DayGroup) => void
+  onClose: (group: DayGroup) => void
+}
+
+export type WorkspaceChipProps = {
+  name: string
+  color: string
+}
+
+export type RunningProps = {
+  workspaces: WorkspaceSummary[]
+}
+
+export type RunningRowProps = {
+  found: Found
+  peers: SessionSummary[]
+  color: string
+  /** Unix seconds, to the second. */
+  now: number
+  onOpen: (id: string) => void
+}
+
+export type NoSessionsProps = {
+  workspace: WorkspaceSummary
 }
 
 export type ActionsProps = {
@@ -149,9 +219,7 @@ export type EarlierProps = {
 }
 
 export type UsageProps = {
-  workspace: string
-  /** The reading there is, which has something in it: the row is not there otherwise. */
-  agents: AgentUsage[]
+  workspace: WorkspaceSummary
 }
 
 export type MenuProps = {
@@ -210,12 +278,39 @@ export type SessionsConfig = {
     /** What a tap on a workspace does, for a screen reader. */
     open: string
   }
-  /** Which sessions need the person, in the order they are listed: the most stuck first. */
-  attention: { statuses: Status[] }
+  /** What needs the person, at the top of the home. */
+  attention: {
+    clear: string
+    /** What clearing does, for a screen reader. */
+    clearHint: string
+    /** Once it was cleared, and for how long that is said, in milliseconds. */
+    done: string
+    doneMs: number
+    height: number
+  }
+  /** Finding a session in every workspace. */
+  search: { placeholder: string; none: string; clear: string }
+  /** The sessions at work, over every workspace. */
+  running: { one: string; many: string; hint: string; title: string; tickMs: number }
+  /** A workspace's sessions: the pinned ones, then by day. */
+  days: {
+    /** The ones that start folded. */
+    folded: SessionBucket[]
+    closeAll: string
+    confirm: {
+      title: (count: number) => string
+      message: string
+      cancel: string
+      confirm: (count: number) => string
+    }
+  }
   /** A workspace's own screen. */
   workspace: {
     sessions: string
     empty: string
+    emptyHint: string
+    /** The field of dots over it, in points. */
+    field: { width: number; height: number }
     /** Opened under a name the computer no longer has: renamed or removed. */
     missing: string
   }
@@ -230,9 +325,9 @@ export type SessionsConfig = {
     label: string
     /** What it leads to, for a screen reader. */
     hint: string
-    /** The colour of a percent, by how full its window is. */
-    tones: Record<UsageLevel, TextTone>
   }
+  /** At the top of a workspace's screen, and in its menu: its pull requests. */
+  reviews: { label: string; hint: string }
   create: {
     label: string
     /** Above the agents to pick from, when the workspace runs more than one. */
@@ -244,6 +339,10 @@ export type SessionsConfig = {
   }
   /** What a long press on a session offers. */
   menu: {
+    /** Pinning it to the top of its workspace's list, unpinning it, and what that does. */
+    pin: string
+    unpin: string
+    pinHint: string
     rename: string
     renameHint: string
     /** Switching to the other mode, by the mode it switches to, and what that does. */

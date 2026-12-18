@@ -17,7 +17,8 @@ import { LinkService } from '@/services/link'
 import type { MenuProps } from '../types'
 
 /**
- * What a long press on a session offers: giving it a name, switching it between chat and terminal
+ * What a long press on a session offers: pinning it to the top of its workspace (or unpinning it),
+ * giving it a name, switching it between chat and terminal
  * (as the desktop's toggle does), and closing it on the computer. Renaming turns the sheet into a
  * box to type the name in.
  */
@@ -42,6 +43,15 @@ export const SessionMenu = (props: MenuProps) => {
     setTitle(null)
     onClose()
   }, [target, title, onClose])
+
+  const handlePin = useCallback(
+    (session: string) => {
+      onClose()
+      if (!target) return
+      LinkService.send({ type: 'pin-session', session, pinned: !target.pinned })
+    },
+    [onClose, target],
+  )
 
   const handleSwitch = useCallback(
     (session: string) => {
@@ -68,6 +78,14 @@ export const SessionMenu = (props: MenuProps) => {
     <Sheet visible={target !== null} title={target?.name ?? ''} onClose={handleDismiss}>
       {title === null ? (
         <>
+          {target && (
+            <Option
+              value={target.id}
+              label={target.pinned ? SESSIONS.menu.unpin : SESSIONS.menu.pin}
+              hint={SESSIONS.menu.pinHint}
+              onSelect={handlePin}
+            />
+          )}
           <Option value="rename" label={SESSIONS.menu.rename} onSelect={handleRename} />
           {target && (
             <Option

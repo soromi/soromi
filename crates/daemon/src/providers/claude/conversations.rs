@@ -2,10 +2,12 @@
 //! shows them: named by the title they were given (`/rename`) or else their first prompt, with the
 //! last thing asked. And a search through what was said in one.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
-use std::sync::LazyLock;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
 use serde_json::Value;
 use soromi_protocol::ChatEvent;
@@ -29,10 +31,49 @@ pub fn list(project: &Path) -> Vec<Conversation> {
     let Ok(entries) = std::fs::read_dir(project) else {
         return Vec::new();
     };
-    entries
-        .flatten()
-        .filter_map(|entry| read(&entry.path()))
-        .collect()
+    let paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    let found = paths.iter().filter_map(|path| read_once(path)).collect();
+    // What is remembered of this folder's files that are gone is let go.
+    if let Ok(mut listed) = LISTED.lock() {
+        listed.retain(|path, _| path.parent() != Some(project) || paths.contains(path));
+    }
+    found
+}
+
+/// What a conversation's file said when it was last read for a list, and the size and time it had
+/// then. A list is asked for again on every letter of a search, and reading each file's two ends
+/// every time adds up in a folder of hundreds; a file that has not changed says the same.
+static LISTED: LazyLock<Mutex<HashMap<PathBuf, Listed>>> = LazyLock::new(Default::default);
+
+struct Listed {
+    len: u64,
+    modified: Option<SystemTime>,
+    conversation: Option<Conversation>,
+}
+
+/// [`read`], from what was read before when the file is as it was.
+fn read_once(path: &Path) -> Option<Conversation> {
+    let meta = std::fs::metadata(path).ok()?;
+    let (len, modified) = (meta.len(), meta.modified().ok());
+    if let Ok(listed) = LISTED.lock()
+        && let Some(known) = listed.get(path)
+        && known.len == len
+        && known.modified == modified
+    {
+        return known.conversation.clone();
+    }
+    let conversation = read(path);
+    if let Ok(mut listed) = LISTED.lock() {
+        listed.insert(
+            path.to_path_buf(),
+            Listed {
+                len,
+                modified,
+                conversation: conversation.clone(),
+            },
+        );
+    }
+    conversation
 }
 
 /// Copies the conversation `id` from one account's project folder to another's, where `--resume`

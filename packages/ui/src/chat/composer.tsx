@@ -60,6 +60,9 @@ export interface ComposerProps {
   onAgent?: (agent: string, account?: string) => void
   /** Hands the conversation over to another of the workspace's accounts for the same agent. */
   onHandOver?: (account: string, keep: boolean) => void
+  /** The model the account starts sessions with: `null` for the agent's built-in one, absent
+   * while unknown. Names what "Default" runs. */
+  savedModel?: string | null
   /** Keys the unsent draft (the session id), so it's preserved across switching chats. */
   draftKey?: string
   /** Placeholder shown while the composer is disabled (defaults to the "take control" hint). */
@@ -91,6 +94,7 @@ export function Composer({
   agent,
   onAgent,
   onHandOver,
+  savedModel,
   draftKey,
   disabledLabel = 'Take control to reply',
 }: ComposerProps) {
@@ -206,6 +210,7 @@ export function Composer({
               agentOptions={agentOptions}
               onAgent={onAgent}
               onHandOver={onHandOver}
+              savedModel={savedModel}
             />
           </div>
           <div className="flex items-center gap-1">

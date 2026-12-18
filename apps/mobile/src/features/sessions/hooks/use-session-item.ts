@@ -4,7 +4,7 @@ import { useCallback, useMemo } from 'react'
 import { getSessionName } from '../helpers'
 
 //Hooks
-import { useOpenSession } from './use-open-session'
+import { useOpenSession } from '@/hooks/use-open-session'
 
 //Type
 import type { SessionSummary } from '@soromi/protocol'
@@ -27,7 +27,11 @@ export const useSessionItem = (
   const handleOpen = useCallback(() => open(id), [open, id])
 
   const mode = session.mode
-  const handleLongPress = useCallback(() => onMenu({ id, name, mode }), [onMenu, id, name, mode])
+  const pinned = session.pinned != null
+  const handleLongPress = useCallback(
+    () => onMenu({ id, name, mode, pinned }),
+    [onMenu, id, name, mode, pinned],
+  )
 
   return { name, handleOpen, handleLongPress }
 }

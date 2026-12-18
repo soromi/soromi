@@ -8,6 +8,7 @@ export const MARKDOWN: MarkdownConfig = {
     unchecked: '☐',
   },
   schemes: ['http:', 'https:', 'mailto:'],
+  remembered: 2000,
   column: {
     perCharacter: 8,
     padding: 24,

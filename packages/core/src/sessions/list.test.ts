@@ -196,6 +196,27 @@ test('sessions group by the local day they were last at work, the active ones wi
   ])
 })
 
+test('pinned sessions come first, in the order they were pinned, whatever they are doing', () => {
+  const pin = (id: string, status: Status, updated: number, pinned: number) => ({
+    ...session(id, status, updated),
+    pinned,
+  })
+  const groups = groupSessions(
+    [
+      session('recent', 'idle', twoAm - HOUR),
+      pin('second', 'idle', twoAm - 9 * DAY, 200),
+      pin('first', 'idle', twoAm - 30 * DAY, 100),
+      pin('busy', 'blocked', twoAm - HOUR, 300),
+    ],
+    twoAm,
+  )
+
+  expect(groups.map((g) => [g.id, g.label, ids(g.sessions)])).toEqual([
+    ['pinned', 'Pinned', ['first', 'second', 'busy']],
+    ['today', 'Today', ['recent']],
+  ])
+})
+
 test('empty groups are left out', () => {
   const groups = groupSessions([session('a', 'idle', twoAm - HOUR)], twoAm)
 

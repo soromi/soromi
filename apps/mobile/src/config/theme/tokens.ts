@@ -20,7 +20,7 @@ export const primitives = {
       900: '#121213',
       950: '#09090a',
     },
-    green: { 500: '#3ecf8e', 900: '#08321f', 950: '#12321f' },
+    green: { 500: '#3ecf8e', 900: '#08321f', 925: '#1c3b2e', 950: '#12321f', 975: '#16231e' },
     amber: { 500: '#d9a53f', 900: '#2a1e02' },
     red: { 300: '#f47070', 400: '#e08585', 950: '#3a1717' },
     blue: { 400: '#6b93d6' },
@@ -41,7 +41,7 @@ export const primitives = {
       800: '#43433f',
       900: '#1c1c1a',
     },
-    green: { 50: '#e8f6ee', 600: '#12a066', 700: '#0e8d59', 800: '#14804f' },
+    green: { 50: '#e8f6ee', 200: '#bfe5d0', 600: '#12a066', 700: '#0e8d59', 800: '#14804f' },
     amber: { 500: '#d9a21b', 700: '#9a6a06', 900: '#2a2205' },
     red: { 50: '#fcecec', 500: '#d84a4a', 600: '#c94a43', 700: '#c23b3b' },
     blue: { 600: '#3d6fcc' },
@@ -188,6 +188,8 @@ type ThemeColors = {
     warn: string
     /** The tab over the message box: between the page and the box it comes out of. */
     tray: string
+    /** Behind what needs the person: a breath of the accent. */
+    hint: string
     /** Nothing of its own: whatever is behind shows through. */
     clear: string
     /** Over the screen, behind a sheet. */
@@ -204,7 +206,7 @@ type ThemeColors = {
     warn: string
     info: string
   }
-  border: { default: string; subtle: string; warn: string }
+  border: { default: string; subtle: string; warn: string; action: string }
   /** Code coloured by language: in a message, as the desktop's chat does; in a file, as its viewer. */
   syntax: { message: SyntaxColors; file: SyntaxColors }
   /** The lines of a diff: what was added, what was removed, and the header of each hunk. */
@@ -239,6 +241,7 @@ const darkColors: ThemeColors = {
     action: dark.green[500],
     warn: dark.amber[500],
     tray: dark.grey[850],
+    hint: dark.green[975],
     clear: dark.transparent,
     scrim: dark.scrim,
   },
@@ -253,7 +256,12 @@ const darkColors: ThemeColors = {
     warn: dark.amber[500],
     info: dark.blue[400],
   },
-  border: { default: dark.grey[700], subtle: dark.grey[800], warn: dark.amber[500] },
+  border: {
+    default: dark.grey[700],
+    subtle: dark.grey[800],
+    warn: dark.amber[500],
+    action: dark.green[925],
+  },
   syntax: { message: primitives.syntax.githubDark, file: primitives.syntax.darkPlus },
   diff: {
     add: { background: dark.green[950], text: dark.green[500] },
@@ -286,6 +294,7 @@ const lightColors: ThemeColors = {
     action: light.green[600],
     warn: light.amber[500],
     tray: light.grey[50],
+    hint: light.green[50],
     clear: light.transparent,
     scrim: light.scrim,
   },
@@ -300,7 +309,12 @@ const lightColors: ThemeColors = {
     warn: light.amber[700],
     info: light.blue[600],
   },
-  border: { default: light.grey[300], subtle: light.grey[200], warn: light.amber[500] },
+  border: {
+    default: light.grey[300],
+    subtle: light.grey[200],
+    warn: light.amber[500],
+    action: light.green[200],
+  },
   syntax: { message: primitives.syntax.githubLight, file: primitives.syntax.light },
   diff: {
     add: { background: light.green[50], text: light.green[800] },

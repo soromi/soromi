@@ -1,7 +1,8 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use soromi_protocol::{RemoteConfig, RemoteDefaults};
+use soromi_protocol::{IntegrationSpec, RemoteConfig, RemoteDefaults};
 
 use crate::home::soromi_home;
 
@@ -55,6 +56,10 @@ struct StoredConfig {
     /// The message a review session opens with, as the person wrote it; empty for Soromi's own.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     review_template: String,
+    /// Integrations an earlier build kept aside here by name under `<agent>/<account>`, until they
+    /// are moved to their own file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parked_integrations: BTreeMap<String, BTreeMap<String, IntegrationSpec>>,
 }
 
 fn config_path() -> PathBuf {
@@ -234,9 +239,78 @@ pub fn set_review_template(template: &str) -> std::io::Result<()> {
     })
 }
 
+/// The integrations an earlier build kept aside (off) here for an agent and account, by name; they
+/// are kept in their own file now.
+pub fn parked_integrations(key: &str) -> BTreeMap<String, IntegrationSpec> {
+    load_config()
+        .parked_integrations
+        .remove(key)
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+/// Keeps an integration aside under its agent and account.
+pub fn park_integration(key: &str, name: &str, spec: &IntegrationSpec) -> std::io::Result<()> {
+    let mut stored = load_config();
+    stored
+        .parked_integrations
+        .entry(key.to_string())
+        .or_default()
+        .insert(name.to_string(), spec.clone());
+    save_config(&stored)
+}
+
+/// Takes an integration out of the ones kept aside, giving it back; `None` when it was not there.
+pub fn unpark_integration(key: &str, name: &str) -> std::io::Result<Option<IntegrationSpec>> {
+    let mut stored = load_config();
+    let Some(parked) = stored.parked_integrations.get_mut(key) else {
+        return Ok(None);
+    };
+    let taken = parked.remove(name);
+    if parked.is_empty() {
+        stored.parked_integrations.remove(key);
+    }
+    if taken.is_some() {
+        save_config(&stored)?;
+    }
+    Ok(taken)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn integrations_kept_aside_come_back_as_they_were() {
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+
+        let spec = IntegrationSpec {
+            transport: soromi_protocol::IntegrationTransport::Http,
+            url: Some("https://mcp.linear.app/mcp".into()),
+            ..Default::default()
+        };
+        assert!(parked_integrations("claude/bookr").is_empty());
+        park_integration("claude/bookr", "linear", &spec).unwrap();
+        set_review_template("keep me").unwrap();
+        assert_eq!(
+            parked_integrations("claude/bookr").get("linear"),
+            Some(&spec)
+        );
+        assert!(parked_integrations("codex/bookr").is_empty());
+
+        assert_eq!(
+            unpark_integration("claude/bookr", "linear").unwrap(),
+            Some(spec)
+        );
+        assert_eq!(unpark_integration("claude/bookr", "linear").unwrap(), None);
+        assert!(parked_integrations("claude/bookr").is_empty());
+        assert_eq!(review_template().as_deref(), Some("keep me"));
+        // Nothing kept aside leaves nothing behind in the file.
+        let raw = std::fs::read_to_string(config_path()).unwrap();
+        assert!(!raw.contains("parkedIntegrations"), "{raw}");
+    }
 
     #[test]
     #[serial_test::serial]

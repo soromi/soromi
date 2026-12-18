@@ -26,8 +26,6 @@ export const GIT: GitConfig = {
     behind: '↓',
     count: ' · ',
     refresh: 'Refresh',
-    root: 'root',
-    pick: 'Repository',
   },
   refreshMs: 4000,
 }

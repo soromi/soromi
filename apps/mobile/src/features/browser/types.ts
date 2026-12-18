@@ -63,6 +63,9 @@ export type BrowserConfig = {
   retry: string
   /** Wider than this a page is laid out as a computer's, not a phone's. */
   phoneUpTo: number
+  /** The most of the page's pixels asked for to a point of the screen. A denser screen's own
+   * would more than double what every frame weighs, for a sharpness a moving picture does not show. */
+  sharpest: number
   /** How long the room must hold still before the page is laid out for it: a keyboard coming up
    * changes it several times on the way. */
   settleMs: number

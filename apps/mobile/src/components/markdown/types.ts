@@ -93,6 +93,8 @@ export type MarkdownConfig = {
   }
   /** The address schemes a link is allowed to open. */
   schemes: string[]
+  /** How many pieces of messages are kept read, for the next time the same text is drawn. */
+  remembered: number
   /** A table column's width, from the longest text in it. */
   column: {
     perCharacter: number

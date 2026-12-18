@@ -24,7 +24,8 @@ export function OverlayHost({
   useEffect(() => {
     if (!handleEsc || overlays.length === 0) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') popOverlay()
+      // A dialog or menu over the screen takes it for itself.
+      if (event.key === 'Escape' && !event.defaultPrevented) popOverlay()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)

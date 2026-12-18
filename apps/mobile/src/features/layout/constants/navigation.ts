@@ -21,5 +21,11 @@ export const NAVIGATION: NavigationConfig = {
     usage: { title: '' },
     file: { title: '' },
     diff: { title: '' },
+    reviews: { title: '' },
+    pull: { title: '' },
+    accounts: { title: '' },
+    account: { title: '' },
+    integrations: { title: '' },
+    integration: { title: '' },
   },
 }

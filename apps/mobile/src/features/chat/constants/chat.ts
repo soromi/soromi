@@ -50,21 +50,45 @@ export const CHAT: ChatConfig = {
     },
     ok: 'OK',
   },
-  model: {
-    title: 'Model',
+  run: {
+    title: 'Runs as',
+    separator: ' · ',
+    account: 'Tap to switch to another agent',
+    fresh: 'A new conversation',
+    featured: 5,
+    older: (count) => `Older models (${count})`,
+    fewer: 'Fewer models',
     effort: 'Effort',
+    stop: 32,
     defaultKey: 'default',
+    sheetDelayMs: 400,
+  },
+  handOver: {
+    open: 'Hand over to another account…',
+    title: 'Hand this conversation over',
+    about: (agent, account) =>
+      `Everything said so far is copied into the ${agent} account you pick, from “${account}”, and the conversation goes on there. Handing it over again later replaces that account’s copy with the latest.`,
+    to: 'To',
+    chat: 'And this chat',
+    moves: {
+      label: 'Moves there',
+      hint: (account) => `This chat carries on under “${account}”.`,
+    },
+    stays: {
+      label: 'Stays here',
+      hint: (account) =>
+        `A copy opens as a chat of its own under “${account}”; this one is left as it is.`,
+    },
+    confirm: 'Hand over',
   },
   permission: {
     title: 'Tool permissions',
   },
   agent: {
-    title: 'Agent',
     confirm: {
-      title: 'Switch agent or account?',
+      title: 'Switch agent?',
       lead: 'This chat will restart under ',
       trail: ', as a new conversation. The current one stays on your computer.',
-      carry: ', carrying on with this conversation.',
       cancel: 'Cancel',
       confirm: 'Switch',
     },
@@ -90,6 +114,7 @@ export const CHAT: ChatConfig = {
     arrow: '↓',
     tokens: 'tokens',
     tickMs: 1000,
+    rise: 40,
   },
   tool: {
     icons: {
@@ -125,6 +150,12 @@ export const CHAT: ChatConfig = {
     attachments: 'Pictures only',
     send: 'Send now',
     remove: 'Remove from the queue',
+    edit: 'Edit the queued message',
+    editTitle: 'Edit queued message',
+    editHint: 'It keeps its place in the queue, and its pictures.',
+    loading: 'Loading the whole message…',
+    gone: 'It went out before you saved, so this edit wasn’t used.',
+    save: 'Save',
   },
   agents: {
     one: 'agent working in the background',

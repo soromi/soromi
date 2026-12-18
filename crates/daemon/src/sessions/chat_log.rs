@@ -62,6 +62,31 @@ impl ChatLog {
         }
     }
 
+    /// Names this run of the log (see [`ChatLog::put_before`]).
+    pub fn id(&self) -> String {
+        self.inner
+            .lock()
+            .map(|inner| inner.id.clone())
+            .unwrap_or_default()
+    }
+
+    /// Puts `earlier` ahead of what the log holds: the history of a conversation being resumed,
+    /// read in while the session was already running. What was said in the meantime stays after it,
+    /// in order. Viewers are told theirs is void and start over from the whole. Only for the run
+    /// named `run`: a log that has started over since has no use for the old history.
+    pub fn put_before(&self, run: &str, earlier: Vec<ChatEvent>) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        if inner.id != run || earlier.is_empty() {
+            return;
+        }
+        let later = std::mem::replace(&mut inner.events, earlier);
+        inner.events.extend(later);
+        inner.id = new_id();
+        let _ = self.tx.send(LogFrame::Restarted);
+    }
+
     /// Adds an event to the end and tells viewers.
     pub fn push(&self, event: ChatEvent) {
         self.extend(vec![event]);
@@ -252,6 +277,34 @@ mod tests {
             panic!("a viewer with no cursor starts over");
         };
         ChatCursor { log: id, seq }
+    }
+
+    #[test]
+    fn history_read_in_late_goes_ahead_of_what_was_said_meanwhile() {
+        let log = ChatLog::new(Vec::new());
+        let run = log.id();
+        let (_, mut rx) = log.attach(None, 10);
+        log.push(says("new"));
+        assert!(matches!(rx.try_recv(), Ok(LogFrame::Event { seq: 1, .. })));
+
+        log.put_before(&run, vec![says("old 1"), says("old 2")]);
+
+        // The viewer is told to start over, and starts from the whole conversation in order.
+        assert_eq!(rx.try_recv(), Ok(LogFrame::Restarted));
+        assert_eq!(texts(&log.snapshot()), ["old 1", "old 2", "new"]);
+        assert_ne!(log.id(), run);
+    }
+
+    #[test]
+    fn history_for_a_run_that_is_over_is_dropped() {
+        let log = ChatLog::new(Vec::new());
+        let run = log.id();
+        log.restart();
+        log.push(says("fresh"));
+
+        log.put_before(&run, vec![says("old")]);
+
+        assert_eq!(texts(&log.snapshot()), ["fresh"]);
     }
 
     #[test]

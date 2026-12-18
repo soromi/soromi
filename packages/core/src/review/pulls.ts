@@ -36,6 +36,22 @@ export function pullGroupOf(pull: PullRequestSummary): PullGroupId {
   return 'waiting'
 }
 
+/** What a pull request's chip is coloured by. */
+export type PullTone = 'quiet' | 'bad' | 'info' | 'warn' | 'good'
+
+/** What a pull request's chip says of it: the one thing most worth knowing. */
+export function pullStatus(
+  pull: Pick<PullRequestSummary, 'draft' | 'merge' | 'checks' | 'review'>,
+): { label: string; tone: PullTone } {
+  if (pull.draft) return { label: 'Draft', tone: 'quiet' }
+  if (pull.merge === 'conflicting') return { label: 'Merge conflict', tone: 'bad' }
+  if (pull.checks === 'failing') return { label: 'Checks failed', tone: 'bad' }
+  if (pull.review === 'changes-requested') return { label: 'Changes requested', tone: 'bad' }
+  if (pull.review === 'approved') return { label: 'Approved', tone: 'info' }
+  if (pull.checks === 'pending') return { label: 'Checks running', tone: 'warn' }
+  return { label: 'Open', tone: 'good' }
+}
+
 /** A repository's pull requests by group, in the order shown, most recently changed first within
  * each, without the empty groups. */
 export function groupPullRequests(pulls: PullRequestSummary[]): PullGroup[] {

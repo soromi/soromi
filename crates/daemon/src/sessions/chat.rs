@@ -41,6 +41,14 @@ impl ChatSession {
             ChatSession::Exec(s) => s.send_turn(text, files).await,
         }
     }
+    /// The agent's own conversation id as it becomes known, for a backend that learns it itself
+    /// (Codex, from its first turn). `None` for one whose id comes from its hooks (Claude).
+    pub fn subscribe_resume_id(&self) -> Option<watch::Receiver<Option<String>>> {
+        match self {
+            ChatSession::StreamJson(_) => None,
+            ChatSession::Exec(s) => Some(s.subscribe_resume_id()),
+        }
+    }
     pub async fn interrupt(&self) {
         match self {
             ChatSession::StreamJson(s) => s.interrupt().await,

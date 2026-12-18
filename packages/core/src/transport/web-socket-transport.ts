@@ -2,6 +2,7 @@ import { PROTOCOL_VERSION } from '@soromi/protocol'
 
 //Utils
 import { decodePayload } from './frames'
+import { holdForLater } from './send-queue'
 
 //Types
 import type { ClientMessage, ServerMessage } from '@soromi/protocol'
@@ -9,6 +10,9 @@ import type { Transport } from './transport'
 
 const INITIAL_DELAY = 500
 const MAX_DELAY = 5000
+/** The longest wait when the relay says the computer is not there: it is off or asleep, which
+ *  lasts, and each try is a whole new connection over the phone's radio. */
+const MAX_DELAY_NO_HOST = 15_000
 
 /** The close codes a relay sends, so a client can tell why it was turned away. */
 export const relayClose = {
@@ -131,7 +135,8 @@ export abstract class WebSocketTransport implements Transport {
     const socket = new WebSocket(this.url)
     socket.binaryType = 'arraybuffer'
     socket.onopen = () => {
-      this.reconnectDelay = INITIAL_DELAY
+      // The wait before the next try starts over only once the daemon is reached (`becomeReady`),
+      // not here: a relay that turns a peer away opens the socket first, to say why.
       if (!this.awaitsPeer) this.reach(socket)
     }
     socket.onmessage = (event) => {
@@ -173,7 +178,7 @@ export abstract class WebSocketTransport implements Transport {
       this.unreach()
       for (const listener of this.closeListeners) listener(event.code)
       if (this.closedByUser || !this.reconnects || event.code === relayClose.replaced) return
-      this.scheduleReconnect()
+      this.scheduleReconnect(event.code === relayClose.noHost ? MAX_DELAY_NO_HOST : MAX_DELAY)
     }
     this.socket = socket
   }
@@ -183,7 +188,7 @@ export abstract class WebSocketTransport implements Transport {
     if (socket && socket.readyState === WebSocket.OPEN && this.ready) {
       this.transmit(socket, message)
     } else {
-      this.queued.push(message)
+      holdForLater(this.queued, message)
     }
   }
 
@@ -273,6 +278,7 @@ export abstract class WebSocketTransport implements Transport {
    */
   private becomeReady(socket: WebSocket): void {
     this.ready = true
+    this.reconnectDelay = INITIAL_DELAY
     this.welcomed = false
     this.slots.clear()
     this.transmit(socket, {
@@ -291,11 +297,11 @@ export abstract class WebSocketTransport implements Transport {
     if (frame !== null) socket.send(frame)
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(longest: number): void {
     if (this.reconnectTimer) return
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_DELAY)
+      this.reconnectDelay = Math.min(this.reconnectDelay * 2, longest)
       this.connect()
     }, this.reconnectDelay)
   }

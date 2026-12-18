@@ -189,3 +189,11 @@ test('every node has a key, and keys within a parent are distinct', () => {
 
   expect(keys.size).toBeGreaterThan(10)
 })
+
+test('a message read again as it grows gets back the blocks that did not change', () => {
+  const before = parseMarkdown('First paragraph.\n\nSecond, still being wr')
+  const after = parseMarkdown('First paragraph.\n\nSecond, still being written.')
+
+  expect(after[0]).toBe(before[0])
+  expect(after[1]).not.toBe(before[1])
+})

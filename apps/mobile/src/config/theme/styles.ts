@@ -1,4 +1,3 @@
-import { useMemo } from 'react'
 import { type ImageStyle, StyleSheet, type TextStyle, type ViewStyle } from 'react-native'
 
 //Config
@@ -21,6 +20,12 @@ export const defineStyles = <T extends NamedStyles<T>>(factory: (theme: Theme) =
  * Applies the current theme to a style factory defined outside the component, memoizing the
  * result. A component just calls `useThemedStyles(makeStyles)`.
  */
+// The styles each factory gives for each theme, made once: a factory is a module's own, and a
+// component drawn a hundred times over (a line of text, a row of a list) gets the one sheet instead
+// of building its own every time it is put on screen.
+// biome-ignore lint/suspicious/noExplicitAny: holds every factory's sheet, each read back as its own type
+const made = new WeakMap<(theme: Theme) => any, WeakMap<Theme, any>>()
+
 export const useThemedStyles = <
   // biome-ignore lint/suspicious/noExplicitAny: mirrors React Native's own StyleSheet.create constraint
   T extends NamedStyles<T> | NamedStyles<any>,
@@ -29,5 +34,16 @@ export const useThemedStyles = <
 ): T => {
   const theme = useTheme()
 
-  return useMemo(() => StyleSheet.create(factory(theme)), [theme, factory])
+  let byTheme = made.get(factory)
+  if (!byTheme) {
+    byTheme = new WeakMap()
+    made.set(factory, byTheme)
+  }
+  let styles: T | undefined = byTheme.get(theme)
+  if (!styles) {
+    styles = StyleSheet.create(factory(theme)) as T
+    byTheme.set(theme, styles)
+  }
+
+  return styles
 }

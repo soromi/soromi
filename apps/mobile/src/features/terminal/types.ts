@@ -19,6 +19,9 @@ export type TerminalKey = {
 export type PaneProps = {
   /** A session's id, or a shell's. */
   session: string
+  /** Whether it is a shell: nothing else follows one, so the pane stops its stream on leaving. A
+   * session's conversation follows it too, and goes on doing so. */
+  shell?: boolean
 }
 
 export type ShellsProps = {

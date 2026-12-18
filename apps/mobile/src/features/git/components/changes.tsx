@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react'
 import { RefreshControl, SectionList, View } from 'react-native'
 
 //Components
-import { Loader, Text } from '@/components'
+import { Loader, RepoPicker, Text } from '@/components'
 
 //Config
 import { defineStyles, useTheme, useThemedStyles } from '@/config/theme'
@@ -11,7 +11,6 @@ import { defineStyles, useTheme, useThemedStyles } from '@/config/theme'
 import { Branch } from './branch'
 import { ChangeRow } from './change-row'
 import { SectionHeading } from './heading'
-import { RepoPicker } from './repo-picker'
 
 //Constants
 import { GIT } from '../constants/git'
@@ -74,12 +73,14 @@ export const Changes = (props: ChangesProps) => {
     () => (
       <>
         {repos && repos.length > 1 && (
-          <RepoPicker folder={folder} repos={repos} onSelect={select} />
+          <View style={styles.repo}>
+            <RepoPicker folder={folder} repos={repos} onSelect={select} />
+          </View>
         )}
         {status?.isRepo && <Branch status={status} onRefresh={refresh} />}
       </>
     ),
-    [status, refresh, repos, folder, select],
+    [styles, status, refresh, repos, folder, select],
   )
 
   const empty = useMemo(
@@ -117,5 +118,6 @@ export const Changes = (props: ChangesProps) => {
 const makeStyles = defineStyles((theme) => ({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   list: { flexGrow: 1, paddingBottom: theme.spacing.xl },
+  repo: { paddingHorizontal: theme.spacing.md, paddingBottom: theme.spacing.xs },
   message: { padding: theme.spacing.xl, textAlign: 'center' },
 }))

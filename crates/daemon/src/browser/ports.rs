@@ -14,12 +14,26 @@ const NOT_FOR_LOOKING_AT: [&str; 4] = ["ControlCe", "rapportd", "sharingd", "cup
 
 /// The ports listening now, lowest first.
 pub fn listening() -> Vec<LocalPort> {
+    // Every viewport with a Browser tab's start page open asks every few seconds: what one was
+    // just told does for the next.
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, Vec<LocalPort>)>> =
+        std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, ports)) = last.as_ref()
+        && at.elapsed() < FRESH_FOR
+    {
+        return ports.clone();
+    }
     let own = std::process::id();
-    let Some(listing) = lsof_output() else {
-        return Vec::new();
-    };
-    parse_lsof(&listing, own)
+    let ports = lsof_output()
+        .map(|listing| parse_lsof(&listing, own))
+        .unwrap_or_default();
+    *last = Some((std::time::Instant::now(), ports.clone()));
+    ports
 }
+
+/// How long a list of ports is given out again before the system is asked anew.
+const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn lsof_output() -> Option<String> {
     let output = Command::new("lsof")

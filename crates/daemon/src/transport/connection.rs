@@ -242,12 +242,16 @@ impl Connection {
                 agent,
                 account,
                 folders,
+                accounts,
+                color,
             } => match self.hub.create_space(CreateSpaceInput {
                 name,
                 root,
                 agent,
                 account,
                 folders,
+                accounts,
+                color,
             }) {
                 Ok(result) => self.send(ServerMessage::WorkspaceOpened {
                     workspace: result.workspace,
@@ -437,6 +441,21 @@ impl Connection {
                     self.hub.unqueue_turn(&session, &id, send);
                 }
             }
+            ClientMessage::ChatEditQueued { session, id, text } => {
+                if self.hub.drives(self.viewer_id) && !self.hub.edit_queued(&session, &id, text) {
+                    self.send(ServerMessage::Error {
+                        message: "That message was already sent, so it wasn't changed.".into(),
+                    });
+                }
+            }
+            ClientMessage::ChatQueuedText { session, id } => {
+                match self.hub.queued_text(&session, &id) {
+                    Some(text) => self.send(ServerMessage::QueuedText { session, id, text }),
+                    None => self.send(ServerMessage::Error {
+                        message: "That message is no longer queued.".into(),
+                    }),
+                }
+            }
             ClientMessage::ChatInterrupt { session } => {
                 // Stop button: interrupt the running turn. Same control gate as a chat turn. What
                 // is queued waits rather than going out as the stopped turn settles.
@@ -558,6 +577,7 @@ impl Connection {
             ClientMessage::RenameSession { session, title } => {
                 self.hub.rename_session(&session, title)
             }
+            ClientMessage::PinSession { session, pinned } => self.hub.pin_session(&session, pinned),
             ClientMessage::ExportSpace { workspace } => match self.hub.export_space(&workspace) {
                 Ok(path) => self.send(ServerMessage::SpaceExported { workspace, path }),
                 Err(error) => self.send(ServerMessage::Error {
@@ -627,22 +647,29 @@ impl Connection {
             ClientMessage::ListDir { workspace, path } => {
                 // Remember it, so this viewport is told when that directory changes on disk.
                 self.link.mark_listed(&workspace, &path);
-                let entries = self.hub.list_dir(&workspace, &path);
-                self.send(ServerMessage::DirListing {
-                    workspace,
-                    path,
-                    entries,
+                // Watched before it is read, so a change in between is not missed.
+                self.hub.watch_dir(self.viewer_id, &workspace, &path);
+                self.off_loop(move |hub, out| {
+                    let entries = hub.list_dir(&workspace, &path);
+                    let _ = out.send(ServerMessage::DirListing {
+                        workspace,
+                        path,
+                        entries,
+                    });
                 });
             }
             ClientMessage::ReadFile { workspace, path } => {
-                let file = self.hub.read_file(&workspace, &path, self.image_limit());
-                self.send(ServerMessage::FileContent {
-                    workspace,
-                    path,
-                    content: file.content,
-                    truncated: file.truncated,
-                    binary: file.binary,
-                    image: file.image,
+                let limit = self.image_limit();
+                self.off_loop(move |hub, out| {
+                    let file = hub.read_file(&workspace, &path, limit);
+                    let _ = out.send(ServerMessage::FileContent {
+                        workspace,
+                        path,
+                        content: file.content,
+                        truncated: file.truncated,
+                        binary: file.binary,
+                        image: file.image,
+                    });
                 });
             }
             ClientMessage::WriteFile {
@@ -711,13 +738,16 @@ impl Connection {
                 }
             }
             ClientMessage::GitStatus { workspace, folder } => {
-                let status = self.hub.git_status(&workspace, &folder);
-                let repos = self.hub.git_repos(&workspace);
-                self.send(ServerMessage::GitStatus {
-                    workspace,
-                    folder,
-                    status,
-                    repos,
+                // Runs git, which on a large repository takes a while: off the message loop.
+                self.off_loop(move |hub, out| {
+                    let status = hub.git_status(&workspace, &folder);
+                    let repos = hub.git_repos(&workspace);
+                    let _ = out.send(ServerMessage::GitStatus {
+                        workspace,
+                        folder,
+                        status,
+                        repos,
+                    });
                 });
             }
             ClientMessage::GitDiff {
@@ -726,19 +756,23 @@ impl Connection {
                 path,
                 staged,
             } => {
-                let (patch, truncated) = self.hub.git_diff(&workspace, &folder, &path, staged);
-                self.send(ServerMessage::GitDiff {
-                    workspace,
-                    folder,
-                    path,
-                    staged,
-                    patch,
-                    truncated,
+                self.off_loop(move |hub, out| {
+                    let (patch, truncated) = hub.git_diff(&workspace, &folder, &path, staged);
+                    let _ = out.send(ServerMessage::GitDiff {
+                        workspace,
+                        folder,
+                        path,
+                        staged,
+                        patch,
+                        truncated,
+                    });
                 });
             }
             ClientMessage::ListSkills { session } => {
-                let skills = self.hub.list_skills(&session);
-                self.send(ServerMessage::SkillList { session, skills });
+                self.off_loop(move |hub, out| {
+                    let skills = hub.list_skills(&session);
+                    let _ = out.send(ServerMessage::SkillList { session, skills });
+                });
             }
             ClientMessage::TrashSkill {
                 session,
@@ -889,6 +923,179 @@ impl Connection {
                     template: crate::config::review_template(),
                 });
             }
+            // An agent's config on this computer: only this computer's own app changes it. A device
+            // may look, at what there is and how it stands (see `integrations::for_device`).
+            ClientMessage::AddIntegration { .. }
+            | ClientMessage::EditIntegration { .. }
+            | ClientMessage::RemoveIntegration { .. }
+            | ClientMessage::SetIntegrationEnabled { .. }
+            | ClientMessage::CopyIntegrations { .. }
+            | ClientMessage::LoginIntegration { .. }
+            | ClientMessage::CheckRequirements { .. }
+            | ClientMessage::InstallRequirement { .. }
+            | ClientMessage::SignInRequirement { .. }
+            | ClientMessage::CancelRequirement { .. }
+                if self.is_device() => {}
+            ClientMessage::ListIntegrations {
+                agent,
+                account,
+                fresh,
+            } => {
+                // Asks the agent's CLI how each stands: off the message loop, and after what is
+                // known now, so the list shows while the CLI takes its time.
+                let hub = self.hub.clone();
+                let out = self.out.clone();
+                let device = self.is_device();
+                let fresh = fresh && !device;
+                let told = move |message| match device {
+                    true => crate::integrations::for_device(message),
+                    false => message,
+                };
+                tokio::spawn(async move {
+                    let target = match hub.integration_target(&agent, &account) {
+                        Ok(target) => target,
+                        Err(error) => {
+                            let _ = out.send(told(WorkspaceService::integrations_unknown(
+                                &agent, &account, error,
+                            )));
+                            return;
+                        }
+                    };
+                    if fresh || !crate::integrations::health_fresh(&target) {
+                        let (hub, out, target) = (hub.clone(), out.clone(), target.clone());
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let items = crate::integrations::list_cached(&target);
+                            let _ = out.send(told(hub.integrations_message(&target, items, None)));
+                        })
+                        .await;
+                    }
+                    let _ = out.send(told(hub.integrations(&target, fresh, None).await));
+                });
+            }
+            ClientMessage::AddIntegration {
+                agent,
+                account,
+                name,
+                spec,
+                request,
+            } => self.change_integrations(agent, account, Some(request), move |target| {
+                crate::integrations::add(target, &name, &spec).map(|()| None)
+            }),
+            ClientMessage::EditIntegration {
+                agent,
+                account,
+                name,
+                revision,
+                edit,
+                request,
+            } => self.change_integrations(agent, account, Some(request), move |target| {
+                crate::integrations::edit(target, &name, &revision, &edit).map(|()| None)
+            }),
+            ClientMessage::RemoveIntegration {
+                agent,
+                account,
+                name,
+            } => self.change_integrations(agent, account, None, move |target| {
+                crate::integrations::remove(target, &name, |target, name| {
+                    tokio::runtime::Handle::current()
+                        .block_on(crate::integrations::logout(target, name))
+                })
+            }),
+            ClientMessage::SetIntegrationEnabled {
+                agent,
+                account,
+                name,
+                enabled,
+            } => self.change_integrations(agent, account, None, move |target| {
+                crate::integrations::set_enabled(target, &name, enabled).map(|()| None)
+            }),
+            ClientMessage::CopyIntegrations {
+                agent,
+                account,
+                from_agent,
+                from_account,
+                names,
+                request,
+            } => {
+                let hub = self.hub.clone();
+                self.change_integrations(agent, account, request, move |target| {
+                    let from = hub.integration_target(&from_agent, &from_account)?;
+                    crate::integrations::copy(&from, target, names.as_deref())
+                });
+            }
+            ClientMessage::LoginIntegration {
+                agent,
+                account,
+                name,
+            } => {
+                let hub = self.hub.clone();
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let step = |url: Option<String>, error: Option<String>| {
+                        let _ = out.send(ServerMessage::IntegrationLogin {
+                            agent: agent.clone(),
+                            account: account.clone(),
+                            name: name.clone(),
+                            url,
+                            error,
+                        });
+                    };
+                    let target = match hub.integration_target(&agent, &account) {
+                        Ok(target) => target,
+                        Err(error) => return step(None, Some(error)),
+                    };
+                    match crate::integrations::login(&target, &name, |url| step(Some(url), None))
+                        .await
+                    {
+                        Ok(()) => {
+                            // Done, before the list that says so: the viewport shows it at once.
+                            step(None, None);
+                            let _ = out.send(hub.integrations(&target, true, None).await);
+                        }
+                        Err(error) => step(None, Some(error)),
+                    }
+                });
+            }
+            ClientMessage::CheckRequirements { ids } => {
+                let hub = self.hub.clone();
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let items =
+                        crate::integrations::requirements::check(&ids, &hub.machine_env()).await;
+                    let _ = out.send(ServerMessage::Requirements { items });
+                });
+            }
+            ClientMessage::InstallRequirement { id, way } => {
+                let hub = self.hub.clone();
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    use crate::integrations::requirements;
+                    let env = hub.machine_env();
+                    requirements::install(&id, &way, &env, |message| {
+                        let _ = out.send(message);
+                    })
+                    .await;
+                    let items = requirements::check(&[id], &env).await;
+                    let _ = out.send(ServerMessage::Requirements { items });
+                });
+            }
+            ClientMessage::SignInRequirement { id } => {
+                let hub = self.hub.clone();
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    use crate::integrations::requirements;
+                    let env = hub.machine_env();
+                    requirements::sign_in(&id, &env, |message| {
+                        let _ = out.send(message);
+                    })
+                    .await;
+                    let items = requirements::check(&[id], &env).await;
+                    let _ = out.send(ServerMessage::Requirements { items });
+                });
+            }
+            ClientMessage::CancelRequirement { id } => {
+                crate::integrations::requirements::cancel(&id)
+            }
             ClientMessage::GetBrowser => self.send_browser(),
             ClientMessage::SetBrowser { enabled, path } => {
                 // A setting of the computer's: only its own app changes it.
@@ -947,6 +1154,35 @@ impl Connection {
                         }
                     }
                 });
+            }
+            ClientMessage::RequestLoginUsage { logins, force } => {
+                let hub = self.hub.clone();
+                let out = self.out.clone();
+                tokio::spawn(async move {
+                    let all = logins.is_empty();
+                    let logins = hub.login_usage(&logins, force).await;
+                    let _ = out.send(ServerMessage::LoginUsage { logins, all });
+                });
+            }
+            ClientMessage::ListSavedModels { logins } => self.send(ServerMessage::SavedModels {
+                models: crate::models::saved::saved_models(&logins),
+            }),
+            ClientMessage::SetSavedModel {
+                agent,
+                account,
+                model,
+            } => {
+                // What an account starts sessions with is the computer's own setting: a paired
+                // device only looks at it.
+                if self.is_device() {
+                    return;
+                }
+                match crate::models::saved::set_saved_model(&agent, &account, model.as_deref()) {
+                    Ok(told) => self.send(ServerMessage::SavedModels { models: vec![told] }),
+                    Err(error) => self.send(ServerMessage::Error {
+                        message: error.to_string(),
+                    }),
+                }
             }
             ClientMessage::RequestUsage { workspace, force } => {
                 // Fetch off the message loop: it makes network calls per agent.
@@ -1018,6 +1254,78 @@ impl Connection {
 
     fn send(&self, message: ServerMessage) {
         let _ = self.out.send(message);
+    }
+
+    /// Answers a request that reads the disk or runs a program on a thread that may block, so the
+    /// viewport's keystrokes are not held up behind it. For requests whose answer names what was
+    /// asked (a path, a folder), so it does not matter in what order the answers arrive.
+    fn off_loop<F>(&self, work: F)
+    where
+        F: FnOnce(&WorkspaceService, &Outbound) + Send + 'static,
+    {
+        let hub = self.hub.clone();
+        let out = self.out.clone();
+        tokio::task::spawn_blocking(move || work(&hub, &out));
+    }
+
+    /// Changes an agent's integrations for an account and answers with the list: at once, from
+    /// what the agent's CLI last said of them, then again once asked afresh. A change that fails
+    /// answers once, with why, and nothing is asked again. One with a `request` is told how it went
+    /// by it, before the list. `change` may give a note to pass on (what a copy left out).
+    fn change_integrations<F>(
+        &self,
+        agent: String,
+        account: String,
+        request: Option<String>,
+        change: F,
+    ) where
+        F: FnOnce(&crate::integrations::Target) -> Result<Option<String>, String> + Send + 'static,
+    {
+        let hub = self.hub.clone();
+        let out = self.out.clone();
+        tokio::spawn(async move {
+            let (changing, telling) = (hub.clone(), out.clone());
+            // Waits on files and the agent's locks, so off the async threads.
+            let changed = tokio::task::spawn_blocking(move || {
+                let told = |error: Option<String>| match request {
+                    Some(request) => {
+                        let _ = telling.send(ServerMessage::IntegrationChanged { request, error });
+                        true
+                    }
+                    None => false,
+                };
+                let target = match changing.integration_target(&agent, &account) {
+                    Ok(target) => target,
+                    Err(error) => {
+                        told(Some(error.clone()));
+                        let _ = telling.send(WorkspaceService::integrations_unknown(
+                            &agent, &account, error,
+                        ));
+                        return None;
+                    }
+                };
+                let made = change(&target);
+                let was_told = told(made.as_ref().err().cloned());
+                let items = crate::integrations::list_cached(&target);
+                let mut message = changing.integrations_message(
+                    &target,
+                    items,
+                    made.as_ref().ok().cloned().flatten(),
+                );
+                // Why it failed, unless it was said already where it was asked.
+                if let (Err(why), false, ServerMessage::Integrations { error, .. }) =
+                    (&made, was_told, &mut message)
+                {
+                    *error = Some(why.clone());
+                }
+                let _ = telling.send(message);
+                made.ok().map(|note| (target, note))
+            })
+            .await;
+            if let Ok(Some((target, note))) = changed {
+                let _ = out.send(hub.integrations(&target, true, note).await);
+            }
+        });
     }
 
     /// Turns native-notification forwarding on or off. While on, a task subscribes to the hub's
@@ -1165,6 +1473,7 @@ impl Connection {
         self.attended.store(true, Ordering::Relaxed);
         self.update_watching();
         self.refused = false;
+        self.hub.unwatch_dirs(self.viewer_id);
         self.link.reset();
     }
 
@@ -1642,6 +1951,7 @@ impl Drop for Connection {
             task.abort();
         }
         self.browser = None;
+        self.hub.unwatch_dirs(self.viewer_id);
         if self.reports_presence {
             self.hub.set_focused(false, false);
         }

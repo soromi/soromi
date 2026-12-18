@@ -17,6 +17,7 @@ import File from 'lucide-react-native/icons/file'
 import FileText from 'lucide-react-native/icons/file-text'
 import Folder from 'lucide-react-native/icons/folder'
 import GitBranch from 'lucide-react-native/icons/git-branch'
+import GitPullRequest from 'lucide-react-native/icons/git-pull-request-arrow'
 import Globe from 'lucide-react-native/icons/globe'
 import Image from 'lucide-react-native/icons/image'
 import Info from 'lucide-react-native/icons/info'
@@ -28,8 +29,10 @@ import Lock from 'lucide-react-native/icons/lock'
 import QrCode from 'lucide-react-native/icons/qr-code'
 import Ellipsis from 'lucide-react-native/icons/ellipsis'
 import PanelRight from 'lucide-react-native/icons/panel-right'
+import Palette from 'lucide-react-native/icons/palette'
 import Paperclip from 'lucide-react-native/icons/paperclip'
 import Pencil from 'lucide-react-native/icons/pencil'
+import Plug from 'lucide-react-native/icons/plug'
 import Plus from 'lucide-react-native/icons/plus'
 import RefreshCw from 'lucide-react-native/icons/refresh-cw'
 import Search from 'lucide-react-native/icons/search'
@@ -40,6 +43,7 @@ import Square from 'lucide-react-native/icons/square'
 import SquarePen from 'lucide-react-native/icons/square-pen'
 import SquareTerminal from 'lucide-react-native/icons/square-terminal'
 import Trash from 'lucide-react-native/icons/trash'
+import User from 'lucide-react-native/icons/user'
 import Wifi from 'lucide-react-native/icons/wifi'
 import Wrench from 'lucide-react-native/icons/wrench'
 import X from 'lucide-react-native/icons/x'
@@ -83,8 +87,11 @@ export const ICONS: Record<IconName, typeof ArrowUp> = {
   more: Ellipsis,
   panel: PanelRight,
   paperclip: Paperclip,
+  palette: Palette,
   pencil: Pencil,
+  plug: Plug,
   plus: Plus,
+  pull: GitPullRequest,
   qr: QrCode,
   refresh: RefreshCw,
   search: Search,
@@ -94,6 +101,7 @@ export const ICONS: Record<IconName, typeof ArrowUp> = {
   stop: Square,
   terminal: SquareTerminal,
   trash: Trash,
+  user: User,
   wifi: Wifi,
   wrench: Wrench,
   write: SquarePen,

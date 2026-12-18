@@ -1,7 +1,7 @@
 import { repoKey } from '@soromi/core'
 
 //Helpers
-import { getDiffKey, getFileKey } from './workspace.state.helpers'
+import { getDiffKey, getFileKey, getPullKey } from './workspace.state.helpers'
 
 //State
 import { WorkspaceStore } from './workspace.state'
@@ -57,6 +57,18 @@ export const useWorkspaceDiff = (
   path: string,
   staged: boolean,
 ) => WorkspaceStore((state) => state.git.diffs[getDiffKey(workspace, folder, path, staged)])
+
+/**
+ * @description A repository's pull requests, once the daemon has sent them
+ */
+export const useWorkspacePulls = (workspace: string, folder: string) =>
+  WorkspaceStore((state) => state.reviews.lists[repoKey(workspace, folder)])
+
+/**
+ * @description One pull request in full, once the daemon has sent it
+ */
+export const useWorkspacePull = (workspace: string, folder: string, number: number) =>
+  WorkspaceStore((state) => state.reviews.details[getPullKey(workspace, folder, number)])
 
 /**
  * @description Which workspaces are folded away in the session list, by name

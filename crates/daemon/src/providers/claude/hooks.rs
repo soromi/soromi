@@ -77,7 +77,7 @@ pub(super) fn install(config_dir: &Path) -> io::Result<()> {
 
     fs::create_dir_all(config_dir)?;
     let json = serde_json::to_string_pretty(&root)?;
-    fs::write(&settings_path, format!("{json}\n"))
+    crate::providers::write_config(&settings_path, &format!("{json}\n"))
 }
 
 /// True when a hook-array entry is one of ours (its command runs us with `hook` as the first arg).

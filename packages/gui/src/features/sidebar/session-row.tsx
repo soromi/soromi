@@ -8,7 +8,7 @@ import { cn } from '@soromi/ui'
 import { useAppStore } from '@/stores/app-store'
 
 //Components
-import { AGENT_STATE, CloseGlyph, Dot } from './shared'
+import { AGENT_STATE, CloseGlyph, Dot, PinGlyph } from './shared'
 
 //Types
 import type { SessionSummary, Status, SubAgent } from '@soromi/protocol'
@@ -53,10 +53,15 @@ function reason(
   }
 }
 
+/** The pin and ✕ at a row's right edge: small, quiet, brighter under the pointer. */
+const EDGE_BUTTON =
+  '-translate-y-1/2 absolute top-1/2 flex h-5 w-5 cursor-pointer appearance-none items-center justify-center rounded-[5px] border-none bg-transparent hover:bg-[var(--soromi-bg-active)] hover:text-[var(--soromi-text)]'
+
 /**
  * One session row: its status dot, its name (double-click to rename) and a line saying what it is
  * up to. Sub-agents of a terminal session nest behind a count pill (a chat shows them above its
- * composer instead); a hover ✕ closes the session.
+ * composer instead). On hover, a pin puts it at the top of the list and a ✕ closes it; a pinned
+ * row keeps its pin in view, to unpin it, and offers no ✕, so it isn't closed by a stray click.
  *
  * Memoized: within a list whose status changed, only the session whose object changed re-renders
  * (`setSessionStatus` preserves the reference of the others), so the handlers are stable and take
@@ -67,9 +72,11 @@ export const SessionRow = memo(function SessionRow({
   label,
   status,
   active,
+  pinned,
   now,
   onSelect,
   onRename,
+  onPin,
   onClose,
 }: {
   session: SessionSummary
@@ -77,9 +84,11 @@ export const SessionRow = memo(function SessionRow({
   /** Its status as this window shows it (finished = a turn ended since it was last seen). */
   status: Status
   active: boolean
+  pinned: boolean
   now: number
   onSelect: (id: string) => void
   onRename: (id: string, title: string) => void
+  onPin: (id: string, pinned: boolean) => void
   onClose: (id: string) => void
 }) {
   const state = AGENT_STATE[status]
@@ -102,7 +111,8 @@ export const SessionRow = memo(function SessionRow({
     <div>
       <div
         className={cn(
-          'group/row relative flex items-center gap-[10px] rounded-[8px] py-[7px] pr-[30px] pl-[9px] transition-[background-color,box-shadow]',
+          'group/row relative flex items-center gap-[10px] rounded-[8px] py-[7px] pl-[9px] transition-[background-color,box-shadow]',
+          pinned ? 'pr-[30px]' : 'pr-[52px]',
           active
             ? 'bg-[var(--soromi-bg-selected)] [box-shadow:var(--soromi-shadow-selected)]'
             : 'hover:bg-[var(--soromi-bg-hover)]',
@@ -176,13 +186,33 @@ export const SessionRow = memo(function SessionRow({
             )}
             <button
               type="button"
-              onClick={() => onClose(session.id)}
-              title="Close session"
-              aria-label="Close session"
-              className="-translate-y-1/2 absolute top-1/2 right-1.5 flex h-5 w-5 cursor-pointer appearance-none items-center justify-center rounded-[5px] border-none bg-transparent text-[var(--soromi-text-ghost)] opacity-0 transition-opacity hover:bg-[var(--soromi-bg-active)] hover:text-[var(--soromi-text)] focus-visible:opacity-100 group-hover/row:opacity-100"
+              onClick={() => onPin(session.id, !pinned)}
+              title={pinned ? 'Unpin' : 'Pin to top'}
+              aria-label={pinned ? 'Unpin' : 'Pin to top'}
+              aria-pressed={pinned}
+              className={cn(
+                EDGE_BUTTON,
+                pinned
+                  ? 'right-1.5 text-[var(--soromi-text-faint)]'
+                  : 'right-7 text-[var(--soromi-text-ghost)] opacity-0 transition-opacity focus-visible:opacity-100 group-hover/row:opacity-100',
+              )}
             >
-              <CloseGlyph size={11} />
+              <PinGlyph size={12} filled={pinned} />
             </button>
+            {!pinned && (
+              <button
+                type="button"
+                onClick={() => onClose(session.id)}
+                title="Close session"
+                aria-label="Close session"
+                className={cn(
+                  EDGE_BUTTON,
+                  'right-1.5 text-[var(--soromi-text-ghost)] opacity-0 transition-opacity focus-visible:opacity-100 group-hover/row:opacity-100',
+                )}
+              >
+                <CloseGlyph size={11} />
+              </button>
+            )}
           </>
         )}
       </div>

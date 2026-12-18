@@ -36,6 +36,9 @@ use crate::workspaces::config::{PersistedSpace, SessionSpec, Workspace, normaliz
 use crate::workspaces::space_store::{load_spaces, save_spaces};
 use crate::workspaces::workspace_loader::load_workspace;
 
+/// The account that is the agent's own default, with no profile of its own.
+const DEFAULT_ACCOUNT: &str = "personal";
+
 struct WorkspaceMeta {
     folders: Vec<String>,
     root: String,
@@ -55,6 +58,9 @@ pub struct CreateSpaceInput {
     pub agent: String,
     pub account: String,
     pub folders: Option<Vec<String>>,
+    /// Every agent and the account it runs under; `None` for `agent` under `account` alone.
+    pub accounts: Option<Vec<AgentAccount>>,
+    pub color: Option<String>,
 }
 
 pub struct OpenResult {
@@ -162,6 +168,9 @@ pub struct WorkspaceService {
     /// The messages each chat session holds back while its agent works, sent one turn at a time as
     /// each turn ends. Shared with the chat watchers, which send them.
     queues: Arc<Mutex<TurnQueues>>,
+    /// Itself, for what its tasks need to reach it by (a chat that learns its agent's conversation
+    /// id). Set once it is made.
+    this: std::sync::OnceLock<std::sync::Weak<Self>>,
 }
 
 /// How long a chat must stay idle after a turn ends before its next queued message goes out. A
@@ -224,7 +233,9 @@ impl WorkspaceService {
             topics: Mutex::new(HashMap::new()),
             touched: Arc::new(Mutex::new(HashMap::new())),
             queues: Arc::new(Mutex::new(TurnQueues::default())),
+            this: std::sync::OnceLock::new(),
         });
+        let _ = service.this.set(Arc::downgrade(&service));
         // A Browser tab that moves changes the list every viewport shows.
         let tabs_of = Arc::downgrade(&service);
         service.browser.set_on_change(Arc::new(move || {
@@ -268,7 +279,8 @@ impl WorkspaceService {
         // Off the startup path, read each restored tab's last transcript activity so the sidebar
         // shows what it was doing rather than "New session"; refresh the rail once it's ready.
         let seeded = service.clone();
-        tokio::spawn(async move {
+        // It reads whole transcripts, which can be very long: on a thread that may block.
+        tokio::task::spawn_blocking(move || {
             seeded.seed_restored_activity();
             seeded.emit_change();
         });
@@ -702,14 +714,25 @@ impl WorkspaceService {
             Some(folders) if !folders.is_empty() => folders,
             _ => vec![".".to_string()],
         };
+        // Its first tab's agent leads, whichever way they came; each login once.
+        let mut accounts = vec![AgentAccount {
+            id: input.account,
+            agent: input.agent.clone(),
+        }];
+        for account in input.accounts.unwrap_or_default() {
+            if !accounts.contains(&account) {
+                accounts.push(account);
+            }
+        }
+        let color = match input.color {
+            Some(color) => crate::workspaces::config::normalize_color(&color)?,
+            None => None,
+        };
         let space = PersistedSpace {
             name: input.name,
             folders,
             root: input.root,
-            accounts: vec![AgentAccount {
-                id: input.account,
-                agent: input.agent.clone(),
-            }],
+            accounts,
             sessions: vec![SessionSpec {
                 account: None,
                 id: new_session_id(),
@@ -720,9 +743,10 @@ impl WorkspaceService {
                 permission_mode: PermissionMode::default(),
                 model: None,
                 effort: None,
+                pinned: None,
             }],
             instructions: None,
-            color: None,
+            color,
             agent: None,
             account: None,
         };
@@ -745,6 +769,7 @@ impl WorkspaceService {
                 permission_mode: PermissionMode::default(),
                 model: None,
                 effort: None,
+                pinned: None,
             })
             .collect();
         if sessions.is_empty() {
@@ -758,6 +783,7 @@ impl WorkspaceService {
                 permission_mode: PermissionMode::default(),
                 model: None,
                 effort: None,
+                pinned: None,
             });
         }
         let space = PersistedSpace {
@@ -814,6 +840,7 @@ impl WorkspaceService {
             permission_mode: PermissionMode::default(),
             model: None,
             effort: None,
+            pinned: None,
         };
         let (root, folders, accounts, instructions) = {
             let mut metadata = self.metadata.lock().unwrap();
@@ -870,6 +897,7 @@ impl WorkspaceService {
             queued: Vec::new(),
             queue_paused: false,
             updated: Some(updated),
+            pinned: None,
         })
     }
 
@@ -990,6 +1018,7 @@ impl WorkspaceService {
             permission_mode: PermissionMode::default(),
             model: None,
             effort: None,
+            pinned: None,
         };
         let instructions = {
             let mut metadata = self.metadata.lock().unwrap();
@@ -1280,6 +1309,7 @@ impl WorkspaceService {
                         permission_mode: spec.permission_mode,
                         model: spec.model.clone(),
                         effort: spec.effort.clone(),
+                        pinned: None,
                     };
                     meta.sessions.push(fresh.clone());
                     fresh
@@ -1317,6 +1347,7 @@ impl WorkspaceService {
             queued: Vec::new(),
             queue_paused: false,
             updated: Some(updated),
+            pinned: copy.pinned,
         };
         Ok(Some((workspace, summary)))
     }
@@ -1394,6 +1425,31 @@ impl WorkspaceService {
                 if let Some(session) = meta.sessions.iter_mut().find(|s| s.id == session_id) {
                     session.title = title;
                     changed = true;
+                    break;
+                }
+            }
+        }
+        if changed {
+            self.persist();
+            self.emit_change();
+        }
+    }
+
+    /// Pins a tab to the top of its workspace's list, or unpins it. Pinning one already pinned
+    /// keeps its place.
+    pub fn pin_session(&self, session_id: &str, pinned: bool) {
+        let mut changed = false;
+        {
+            let mut metadata = self.metadata.lock().unwrap();
+            for (_, meta) in metadata.iter_mut() {
+                if let Some(session) = meta.sessions.iter_mut().find(|s| s.id == session_id) {
+                    let at = match (pinned, session.pinned) {
+                        (true, Some(at)) => Some(at),
+                        (true, None) => Some(crate::sessions::session::now_secs()),
+                        (false, _) => None,
+                    };
+                    changed = at != session.pinned;
+                    session.pinned = at;
                     break;
                 }
             }
@@ -1595,32 +1651,54 @@ impl WorkspaceService {
             queued,
             queue_paused,
             updated: self.touched.lock().unwrap().get(&session.id).copied(),
+            pinned: session.pinned,
         }
     }
 
     pub fn list_dir(&self, workspace: &str, path: &str) -> Vec<DirEntry> {
-        // Copy what listing needs, then drop the lock before disk reads and watch registration.
-        let dirs = {
+        // Copy what listing needs, then drop the lock before disk reads.
+        let Some((root, folders)) = self.listing_roots(workspace) else {
+            return Vec::new();
+        };
+        list_directory(Path::new(&root), &folders, path)
+    }
+
+    /// Watches the directory a listing reads for a viewport that listed it, so a change to it
+    /// re-lists live. The watch lasts until the viewport leaves ([`Self::unwatch_dirs`]).
+    pub fn watch_dir(&self, viewer: u64, workspace: &str, path: &str) {
+        let Some((root, folders)) = self.listing_roots(workspace) else {
+            return;
+        };
+        if let Some(dir) = listing_dir(&root, &folders, path) {
+            self.watcher.watch(viewer, workspace, path, &dir);
+        }
+    }
+
+    /// A viewport left: the directories only it had listed are no longer watched.
+    pub fn unwatch_dirs(&self, viewer: u64) {
+        self.watcher.release_viewer(viewer);
+    }
+
+    /// A workspace's root and folders, copied out from under the lock.
+    fn listing_roots(&self, workspace: &str) -> Option<(String, Vec<String>)> {
+        let metadata = self.metadata.lock().unwrap();
+        metadata
+            .iter()
+            .find(|(name, _)| name == workspace)
+            .map(|(_, meta)| (meta.root.clone(), meta.folders.clone()))
+    }
+
+    pub fn read_file(&self, workspace: &str, path: &str, image_limit: u64) -> FileRead {
+        // Copy the root, then drop the lock before the disk read.
+        let root = {
             let metadata = self.metadata.lock().unwrap();
             metadata
                 .iter()
                 .find(|(name, _)| name == workspace)
-                .map(|(_, meta)| (meta.root.clone(), meta.folders.clone()))
+                .map(|(_, meta)| meta.root.clone())
         };
-        let Some((root, folders)) = dirs else {
-            return Vec::new();
-        };
-        // Watch the directory this listing reads, so a change to it re-lists live.
-        if let Some(dir) = listing_dir(&root, &folders, path) {
-            self.watcher.watch(workspace, path, &dir);
-        }
-        list_directory(Path::new(&root), &folders, path)
-    }
-
-    pub fn read_file(&self, workspace: &str, path: &str, image_limit: u64) -> FileRead {
-        let metadata = self.metadata.lock().unwrap();
-        match metadata.iter().find(|(name, _)| name == workspace) {
-            Some((_, meta)) => read_file_within(Path::new(&meta.root), path, image_limit),
+        match root {
+            Some(root) => read_file_within(Path::new(&root), path, image_limit),
             None => FileRead {
                 content: String::new(),
                 truncated: false,
@@ -1998,49 +2076,118 @@ impl WorkspaceService {
             seen
         };
 
-        if targets.is_empty() {
-            return Vec::new();
-        }
-
-        let client = reqwest::Client::new();
-        let fetches = targets.iter().map(|(provider, dir)| {
-            let client = &client;
-            async move {
-                let key = dir.to_string_lossy().into_owned();
-
-                // Serve a cache entry that has not expired without touching the network (unless
-                // forced).
-                if !force
-                    && let Some((expiry, entry)) = self.usage_cache.lock().unwrap().get(&key)
-                    && *expiry > Instant::now()
-                {
-                    return entry.clone();
-                }
-
-                use crate::providers::usage::UsageOutcome;
-                let (entry, ttl) =
-                    match crate::providers::usage::fetch(*provider, dir, client).await {
-                        UsageOutcome::Usage(usage) => (Some(usage), USAGE_TTL),
-                        UsageOutcome::Forbidden => (Some(usage_scope_note(*provider)), USAGE_TTL),
-                        UsageOutcome::Temporary => {
-                            (Some(usage_temporary_note(*provider)), USAGE_TTL_TEMPORARY)
-                        }
-                        UsageOutcome::NotSignedIn => (None, USAGE_TTL),
-                    };
-
-                self.usage_cache
-                    .lock()
-                    .unwrap()
-                    .insert(key, (Instant::now() + ttl, entry.clone()));
-
-                entry
-            }
-        });
-
+        let client = http_client();
+        let fetches = targets
+            .iter()
+            .map(|(provider, dir)| self.usage_of(*provider, dir, force, &client));
         futures_util::future::join_all(fetches)
             .await
             .into_iter()
             .flatten()
+            .collect()
+    }
+
+    /// One login's plan usage, from the cache while it holds (unless `force`d), else read.
+    async fn usage_of(
+        &self,
+        provider: &'static dyn crate::providers::Provider,
+        dir: &Path,
+        force: bool,
+        client: &reqwest::Client,
+    ) -> Option<soromi_protocol::AgentUsage> {
+        use crate::providers::usage::UsageOutcome;
+
+        let key = format!("{}:{}", provider.key(), dir.to_string_lossy());
+        if !force
+            && let Some((expiry, entry)) = self.usage_cache.lock().unwrap().get(&key)
+            && *expiry > Instant::now()
+        {
+            return entry.clone();
+        }
+        let (entry, ttl) = match crate::providers::usage::fetch(provider, dir, client).await {
+            UsageOutcome::Usage(usage) => (Some(usage), USAGE_TTL),
+            UsageOutcome::Forbidden => (Some(usage_scope_note(provider)), USAGE_TTL),
+            UsageOutcome::Temporary => (Some(usage_temporary_note(provider)), USAGE_TTL_TEMPORARY),
+            // Signed in to since, it should not take the cache's time to show.
+            UsageOutcome::NotSignedIn => (None, USAGE_TTL_TEMPORARY),
+        };
+        self.usage_cache
+            .lock()
+            .unwrap()
+            .insert(key, (Instant::now() + ttl, entry.clone()));
+        entry
+    }
+
+    /// The plan usage of each login asked for, or of every one there is when none is: the accounts'
+    /// own, and the default account's agents that are signed in. A login shared by accounts is read
+    /// once.
+    pub async fn login_usage(
+        &self,
+        asked: &[AgentAccount],
+        force: bool,
+    ) -> Vec<soromi_protocol::LoginUsage> {
+        let mut logins: Vec<AgentAccount> = asked.to_vec();
+        if logins.is_empty() {
+            let login = |id: &str, agent: &str| AgentAccount {
+                id: id.to_string(),
+                agent: agent.to_string(),
+            };
+            for agent in crate::providers::keys() {
+                if crate::accounts::provider::is_logged_in(agent, "") {
+                    logins.push(login(DEFAULT_ACCOUNT, agent));
+                }
+            }
+            for profile in crate::accounts::store::FileAccountManager.list() {
+                for agent in crate::providers::keys() {
+                    if profile.providers.contains_key(agent) {
+                        logins.push(login(&profile.name, agent));
+                    }
+                }
+            }
+        }
+        let client = http_client();
+        let mut reads: Vec<(&'static dyn crate::providers::Provider, PathBuf)> = Vec::new();
+        let mut which: Vec<Option<usize>> = Vec::new();
+        for login in &logins {
+            let Some(provider) = crate::providers::provider(&login.agent) else {
+                which.push(None);
+                continue;
+            };
+            let dir = provider_config_dir(&login.id, provider);
+            let at = reads
+                .iter()
+                .position(|(known, at)| known.key() == provider.key() && *at == dir)
+                .unwrap_or_else(|| {
+                    reads.push((provider, dir));
+                    reads.len() - 1
+                });
+            which.push(Some(at));
+        }
+        let usage = futures_util::future::join_all(
+            reads
+                .iter()
+                .map(|(provider, dir)| self.usage_of(*provider, dir, force, &client)),
+        )
+        .await;
+        logins
+            .into_iter()
+            .zip(which)
+            .map(|(login, at)| {
+                let usage = at.and_then(|at| usage[at].clone());
+                let bound = load_account_profile(&login.id, &accounts_dir())
+                    .ok()
+                    .and_then(|profile| profile.providers.get(&login.agent)?.config_dir.clone());
+                let signed_in = crate::accounts::provider::is_logged_in(
+                    &login.agent,
+                    bound.as_deref().unwrap_or_default(),
+                );
+                soromi_protocol::LoginUsage {
+                    account: login.id,
+                    agent: login.agent,
+                    signed_in,
+                    usage,
+                }
+            })
             .collect()
     }
 
@@ -2325,6 +2472,164 @@ impl WorkspaceService {
     }
 
     /// Starts (or restarts) one session's PTY, keyed by its id, and wires its status watcher.
+    /// The environment an account's agent runs under: the daemon's child environment with the
+    /// shell-resolved `PATH` when set (so a GUI-launched app's agents find their binaries, without
+    /// touching this process's own), and the account profile's config dir bound for the provider
+    /// (made if missing). `false` when the account has no profile: the base environment then.
+    pub(crate) fn launch_env(
+        &self,
+        account: &str,
+        provider_key: &str,
+    ) -> (Vec<(String, String)>, bool) {
+        let (env, dirs, configured) = self.resolved_env(account, provider_key);
+        for dir in &dirs {
+            let _ = fs::create_dir_all(dir);
+        }
+        (env, configured)
+    }
+
+    /// The environment every session starts from, before its account's: programs are found in it
+    /// as the agents find them.
+    pub(crate) fn machine_env(&self) -> Vec<(String, String)> {
+        let mut env: Vec<(String, String)> = crate::system::child_env();
+        if let Some(path) = &self.launch_path {
+            match env.iter_mut().find(|(key, _)| key == "PATH") {
+                Some(entry) => entry.1 = path.clone(),
+                None => env.push(("PATH".to_string(), path.clone())),
+            }
+        }
+        env
+    }
+
+    /// The same, making nothing: with the config dirs it would make.
+    fn resolved_env(
+        &self,
+        account: &str,
+        provider_key: &str,
+    ) -> (Vec<(String, String)>, Vec<String>, bool) {
+        let base_env = self.machine_env();
+        match load_account_profile(account, &accounts_dir()) {
+            Ok(profile) => {
+                let resolved = resolve_launch_env(&profile, provider_key, &base_env);
+                (resolved.env, resolved.ensure_dirs, true)
+            }
+            Err(_) => (base_env, Vec::new(), false),
+        }
+    }
+
+    /// An agent's integrations for an account, to read and change: the agent's adapter, the
+    /// account's file, and the environment to run the agent's CLI under there.
+    pub fn integration_target(
+        &self,
+        agent: &str,
+        account: &str,
+    ) -> Result<crate::integrations::Target, String> {
+        let provider = crate::providers::provider(agent)
+            .ok_or_else(|| format!("No agent is called \"{agent}\"."))?;
+        // One without its own login would run under the default account's, and change that.
+        let bound = load_account_profile(account, &accounts_dir())
+            .is_ok_and(|profile| profile.providers.contains_key(agent));
+        if account != DEFAULT_ACCOUNT && !bound {
+            return Err(format!("The account \"{account}\" has no {agent} login."));
+        }
+        let (env, _) = self.launch_env(account, provider.key());
+        let mut folders: Vec<PathBuf> = dirs::home_dir().into_iter().collect();
+        {
+            let metadata = self.metadata.lock().unwrap();
+            for (_, meta) in metadata.iter() {
+                let (cwd, rest) = session_dirs(&meta.root, &meta.folders);
+                folders.push(PathBuf::from(cwd));
+                folders.extend(rest.into_iter().map(PathBuf::from));
+            }
+        }
+        crate::integrations::Target::new(provider, account, env, folders, None)
+            .ok_or_else(|| format!("Integrations aren't managed for {agent} yet."))
+    }
+
+    /// The other accounts whose agent reads the target's file too.
+    fn integrations_shared_with(&self, target: &crate::integrations::Target) -> Vec<String> {
+        let Some(provider) = crate::providers::provider(&target.agent) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = fs::read_dir(accounts_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| {
+                load_account_profile(name, &accounts_dir())
+                    .is_ok_and(|profile| profile.providers.contains_key(provider.key()))
+            })
+            .collect();
+        names.push(DEFAULT_ACCOUNT.to_string());
+        names.sort();
+        names.dedup();
+        names.retain(|name| {
+            *name != target.account && {
+                let (env, _, _) = self.resolved_env(name, provider.key());
+                crate::integrations::file_of(provider, Some(&env)).as_ref() == Some(&target.file)
+            }
+        });
+        names
+    }
+
+    /// A target's integrations as a message.
+    pub fn integrations_message(
+        &self,
+        target: &crate::integrations::Target,
+        items: Result<Vec<soromi_protocol::Integration>, String>,
+        note: Option<String>,
+    ) -> soromi_protocol::ServerMessage {
+        let (items, error) = match items {
+            Ok(items) => (items, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        soromi_protocol::ServerMessage::Integrations {
+            agent: target.agent.clone(),
+            account: target.account.clone(),
+            path: target.display_path(),
+            items,
+            shared_with: self.integrations_shared_with(target),
+            note,
+            error,
+        }
+    }
+
+    /// Why an agent's integrations for an account cannot be had at all, as a message.
+    pub fn integrations_unknown(
+        agent: &str,
+        account: &str,
+        error: String,
+    ) -> soromi_protocol::ServerMessage {
+        soromi_protocol::ServerMessage::Integrations {
+            agent: agent.to_string(),
+            account: account.to_string(),
+            path: String::new(),
+            items: Vec::new(),
+            shared_with: Vec::new(),
+            note: None,
+            error: Some(error),
+        }
+    }
+
+    /// An agent's integrations for an account as a message: listed, asked afresh of the agent's
+    /// CLI when `fresh`, or why they could not be. `note` rides along (what a change left out).
+    pub async fn integrations(
+        &self,
+        target: &crate::integrations::Target,
+        fresh: bool,
+        note: Option<String>,
+    ) -> soromi_protocol::ServerMessage {
+        match crate::integrations::list(target, fresh).await {
+            Ok(listing) => {
+                let said: Vec<String> = note.into_iter().chain(listing.note).collect();
+                let said = (!said.is_empty()).then(|| said.join(" "));
+                self.integrations_message(target, Ok(listing.items), said)
+            }
+            Err(error) => self.integrations_message(target, Err(error), note),
+        }
+    }
+
     /// Returns an account warning if the profile could not be applied.
     fn start_session(
         &self,
@@ -2385,31 +2690,12 @@ impl WorkspaceService {
             }
         }
 
-        let mut base_env: Vec<(String, String)> = crate::system::child_env();
-        // Use the shell-resolved PATH when set, so a GUI-launched app's agents find their
-        // binaries, without mutating this process's global environment.
-        if let Some(path) = &self.launch_path {
-            match base_env.iter_mut().find(|(key, _)| key == "PATH") {
-                Some(entry) => entry.1 = path.clone(),
-                None => base_env.push(("PATH".to_string(), path.clone())),
-            }
-        }
-        let mut env = base_env.clone();
-        let mut warning = None;
-        match load_account_profile(&account, &accounts_dir()) {
-            Ok(profile) => {
-                let resolved = resolve_launch_env(&profile, basename(&parsed.command), &base_env);
-                for dir in &resolved.ensure_dirs {
-                    let _ = fs::create_dir_all(dir);
-                }
-                env = resolved.env;
-            }
-            Err(_) => {
-                warning = Some(format!(
-                    "account \"{account}\" is not configured; running under the default environment"
-                ));
-            }
-        }
+        let (mut env, configured) = self.launch_env(&account, basename(&parsed.command));
+        let warning = (!configured).then(|| {
+            format!(
+                "account \"{account}\" is not configured; running under the default environment"
+            )
+        });
 
         // Identify this session to the agent hooks (the bridge reads these), so their events
         // map back to it and reach this daemon's socket.
@@ -2440,6 +2726,11 @@ impl WorkspaceService {
         {
             let program = parsed.command.clone();
             let resume_id = session.resume_id.clone();
+            // What was said before, from the agent's own record of the conversation: it does not
+            // replay it when a turn resumes it. Read on the side, put ahead of anything said since.
+            let earlier = resume_id.as_deref().and_then(|convo| {
+                provider.transcript_path(&provider_config_dir(&account, provider), &cwd, convo)
+            });
             let cwd = cwd.clone();
             let env = env.clone();
             let id = session.id.clone();
@@ -2447,7 +2738,7 @@ impl WorkspaceService {
             let model = session.model.clone();
             let effort = session.effort.clone();
             let spawned = self.manager.ensure_chat(&session.id, move || {
-                Ok(ChatSession::Exec(ExecChatSession::spawn(
+                let chat = ExecChatSession::spawn(
                     provider,
                     &program,
                     &cwd,
@@ -2457,7 +2748,15 @@ impl WorkspaceService {
                     permission_mode,
                     model,
                     effort,
-                )?))
+                )?;
+                if let Some(path) = earlier {
+                    let log = chat.chat_log().clone();
+                    let run = log.id();
+                    tokio::task::spawn_blocking(move || {
+                        log.put_before(&run, read_transcript_seed(&path, provider));
+                    });
+                }
+                Ok(ChatSession::Exec(chat))
             });
             if let Ok(sess) = spawned {
                 self.watch_chat(workspace, &id, &sess);
@@ -2499,11 +2798,23 @@ impl WorkspaceService {
                 .clone()
                 .unwrap_or_else(|| session.id.clone());
             let config_dir = provider_config_dir(&account, provider);
-            let seed = provider
+            let transcript = provider
                 .transcript_path(&config_dir, &cwd, &convo_id)
-                .filter(|path| path.exists())
-                .map(|path| read_transcript_seed(&path, provider))
-                .unwrap_or_default();
+                .filter(|path| path.exists());
+            // A long conversation takes a while to read, and this runs where the viewport's
+            // messages are handled: its history is read on the side instead, and put ahead of
+            // whatever the session has said by then. A short one is read here, as it is quick and
+            // the tab then opens with its history already in it.
+            let read_later = tokio::runtime::Handle::try_current().is_ok()
+                && transcript
+                    .as_ref()
+                    .and_then(|path| fs::metadata(path).ok())
+                    .is_some_and(|meta| meta.len() > SEED_INLINE_BYTES);
+            let seed = match &transcript {
+                Some(path) if !read_later => read_transcript_seed(path, provider),
+                _ => Vec::new(),
+            };
+            let late_seed = transcript.filter(|_| read_later);
             let cwd = cwd.clone();
             let mut env = env.clone();
             for (key, value) in provider.headless_env() {
@@ -2514,7 +2825,7 @@ impl WorkspaceService {
             let id = session.id.clone();
             let permission_mode = session.permission_mode;
             let spawned = self.manager.ensure_chat(&session.id, move || {
-                Ok(ChatSession::StreamJson(StreamJsonSession::spawn(
+                let chat = StreamJsonSession::spawn(
                     provider,
                     &program,
                     &chat_args,
@@ -2522,7 +2833,15 @@ impl WorkspaceService {
                     Some(&env),
                     seed,
                     permission_mode,
-                )?))
+                )?;
+                if let Some(path) = late_seed {
+                    let log = chat.chat_log().clone();
+                    let run = log.id();
+                    tokio::task::spawn_blocking(move || {
+                        log.put_before(&run, read_transcript_seed(&path, provider));
+                    });
+                }
+                Ok(ChatSession::StreamJson(chat))
             });
             if let Ok(sess) = spawned {
                 self.watch_chat(workspace, &id, &sess);
@@ -2558,6 +2877,25 @@ impl WorkspaceService {
     /// It is also what sends the session's queued messages: once a turn ends and the chat stays
     /// idle for [`QUEUE_SETTLE`], the oldest goes out as the next turn.
     fn watch_chat(&self, workspace: &str, session_id: &str, session: &Arc<ChatSession>) {
+        // A backend that learns its agent's conversation id itself (Codex, on its first turn) has
+        // it kept with the tab, so the conversation is picked up again after a restart.
+        if let Some(mut resume_rx) = session.subscribe_resume_id() {
+            let this = self.this.get().cloned();
+            let tab = session_id.to_string();
+            tokio::spawn(async move {
+                loop {
+                    let id = resume_rx.borrow_and_update().clone();
+                    if let Some(id) = id
+                        && let Some(service) = this.as_ref().and_then(std::sync::Weak::upgrade)
+                    {
+                        service.set_resume_id(&tab, id);
+                    }
+                    if resume_rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
         let mut status_rx = session.subscribe_status();
         let mut subagents_rx = session.subscribe_subagents();
         let mut context_rx = session.subscribe_context();
@@ -2661,7 +2999,9 @@ impl WorkspaceService {
                         let next = queues.lock().unwrap().next(&session_id);
                         if let Some(turn) = next {
                             changed();
-                            chat.send_turn(&turn.text, &turn.files).await;
+                            // Not awaited: a per-turn agent (Codex) runs the whole turn in
+                            // `send_turn`, and this loop has its status to follow meanwhile.
+                            tokio::spawn(async move { chat.send_turn(&turn.text, &turn.files).await });
                         }
                     }
                 }
@@ -2710,6 +3050,21 @@ impl WorkspaceService {
         if send && let Some(chat) = self.get_chat(session_id) {
             tokio::spawn(async move { chat.send_turn(&turn.text, &turn.files).await });
         }
+    }
+
+    /// Changes what a queued message says, keeping its place and files. Returns whether it was
+    /// still queued.
+    pub fn edit_queued(&self, session_id: &str, id: &str, text: String) -> bool {
+        let edited = self.queues.lock().unwrap().edit(session_id, id, text);
+        if edited {
+            self.emit_session(session_id);
+        }
+        edited
+    }
+
+    /// The whole of a queued message, while it is queued.
+    pub fn queued_text(&self, session_id: &str, id: &str) -> Option<String> {
+        self.queues.lock().unwrap().text(session_id, id)
     }
 
     /// Holds a chat's queue: its turn is being stopped, which is no time to send the next message.
@@ -2905,6 +3260,18 @@ fn basename(command: &str) -> &str {
     command.rsplit(['/', '\\']).next().unwrap_or(command)
 }
 
+/// The client the agents' usage is asked for with: one for the daemon, so the connections it has
+/// open are used again instead of each round setting up its own.
+fn http_client() -> reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> =
+        std::sync::LazyLock::new(reqwest::Client::new);
+    CLIENT.clone()
+}
+
+/// The longest transcript a chat tab's history is read from before the tab starts; a longer one is
+/// read while it runs.
+const SEED_INLINE_BYTES: u64 = 2 * 1024 * 1024;
+
 /// Reads a conversation's on-disk transcript into chat events, so a resumed headless chat backend
 /// starts with its history. Best-effort: an unreadable or malformed transcript yields no events
 /// rather than failing the launch.
@@ -3020,7 +3387,10 @@ fn shell_title(folder: &str, peers: &[&str]) -> String {
 
 /// A provider's config dir for an account: its profile `configDir` if set, else the provider's
 /// config env var (e.g. `CLAUDE_CONFIG_DIR` / `CODEX_HOME`), else `~/<default>`.
-fn provider_config_dir(account: &str, provider: &dyn crate::providers::Provider) -> PathBuf {
+pub(crate) fn provider_config_dir(
+    account: &str,
+    provider: &dyn crate::providers::Provider,
+) -> PathBuf {
     if let Ok(profile) = load_account_profile(account, &accounts_dir())
         && let Some(dir) = profile
             .providers
@@ -3219,7 +3589,7 @@ fn account_for(accounts: &[AgentAccount], agent: &str) -> String {
         .iter()
         .find(|a| a.agent == agent)
         .map(|a| a.id.clone())
-        .unwrap_or_else(|| "personal".to_string())
+        .unwrap_or_else(|| DEFAULT_ACCOUNT.to_string())
 }
 
 /// The workspace's rail status: the most attention-worthy of its sessions.
@@ -3265,6 +3635,7 @@ fn migrate(space: &mut PersistedSpace) -> bool {
             permission_mode: PermissionMode::default(),
             model: None,
             effort: None,
+            pinned: None,
         });
         changed = true;
     }
@@ -3434,6 +3805,8 @@ mod tests {
                 agent: "/bin/cat".into(),
                 account: "personal".into(),
                 folders: None,
+                accounts: None,
+                color: None,
             })
             .unwrap();
         assert_eq!(result.workspace, "kazomi");
@@ -3482,6 +3855,8 @@ mod tests {
                 agent: "/bin/cat".into(),
                 account: "personal".into(),
                 folders: None,
+                accounts: None,
+                color: None,
             })
             .unwrap();
         let shells = |service: &WorkspaceService| service.summaries()[0].shells.clone();
@@ -3536,6 +3911,8 @@ mod tests {
                 agent: "/bin/cat".into(),
                 account: "personal".into(),
                 folders: None,
+                accounts: None,
+                color: None,
             })
             .unwrap();
         service.open_shell("kazomi", "shell:a", "", None).unwrap();
@@ -3575,6 +3952,8 @@ mod tests {
                 agent: "/bin/cat".into(),
                 account: "personal".into(),
                 folders: Some(vec!["api".into(), "web".into()]),
+                accounts: None,
+                color: None,
             })
             .unwrap();
 
@@ -3612,6 +3991,8 @@ mod tests {
                 agent: "bash".into(),
                 account: "personal".into(),
                 folders: Some(vec![".".into()]),
+                accounts: None,
+                color: None,
             })
             .unwrap();
         let id = service
@@ -3661,6 +4042,8 @@ mod tests {
                 agent: "bash".into(),
                 account: "personal".into(),
                 folders: Some(vec![".".into()]),
+                accounts: None,
+                color: None,
             })
             .unwrap();
 
@@ -3700,6 +4083,8 @@ mod tests {
                 agent: "bash".into(),
                 account: "personal".into(),
                 folders: Some(vec![".".into()]),
+                accounts: None,
+                color: None,
             })
             .unwrap();
         }
@@ -3724,6 +4109,179 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
+    async fn a_pin_keeps_its_place_and_outlives_a_restart() {
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+        let root = tempfile::tempdir().unwrap();
+
+        let hub = service();
+        hub.create_space(CreateSpaceInput {
+            name: "pins".into(),
+            root: root.path().to_string_lossy().into_owned(),
+            agent: "bash".into(),
+            account: "personal".into(),
+            folders: Some(vec![".".into()]),
+            accounts: None,
+            color: None,
+        })
+        .unwrap();
+        let pinned_of = |s: &WorkspaceService| s.summaries()[0].sessions[0].pinned;
+        let id = hub.summaries()[0].sessions[0].id.clone();
+        assert_eq!(pinned_of(&hub), None);
+
+        hub.pin_session(&id, true);
+        let at = pinned_of(&hub).expect("pinned");
+        // Pinning again doesn't move it to the end of the pinned ones.
+        {
+            let mut metadata = hub.metadata.lock().unwrap();
+            metadata[0].1.sessions[0].pinned = Some(at - 100);
+        }
+        hub.persist();
+        hub.pin_session(&id, true);
+        assert_eq!(pinned_of(&hub), Some(at - 100));
+        hub.dispose();
+
+        let restored = service();
+        assert_eq!(pinned_of(&restored), Some(at - 100));
+        restored.pin_session(&id, false);
+        assert_eq!(pinned_of(&restored), None);
+        // An unknown session is ignored.
+        restored.pin_session("nope", true);
+
+        restored.dispose();
+        crate::home::set_soromi_home(None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_codex_chat_keeps_its_conversation_across_a_restart() {
+        use std::os::unix::fs::PermissionsExt;
+        const THREAD: &str = "01a2899b-3369-7513-a9f4-0acc0e5aadb3";
+
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+        // Codex's own home, so nothing is written to the real one.
+        let codex_home = tempfile::tempdir().unwrap();
+        // SAFETY: serial test; nothing else reads the environment meanwhile.
+        unsafe { std::env::set_var("CODEX_HOME", codex_home.path()) };
+        let root = tempfile::tempdir().unwrap();
+        let root_path = root.path().to_string_lossy().into_owned();
+        // A stand-in `codex` on the agents' PATH: it starts a thread and answers.
+        let bin = tempfile::tempdir().unwrap();
+        let program = bin.path().join("codex");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho '{{\"type\":\"thread.started\",\"thread_id\":\"{THREAD}\"}}'\necho '{{\"type\":\"item.completed\",\"item\":{{\"id\":\"i\",\"type\":\"agent_message\",\"text\":\"hello\"}}}}'\necho '{{\"type\":\"turn.completed\"}}'\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:/usr/bin:/bin", bin.path().display());
+        let with_path = || {
+            let notifications = Arc::new(NotificationController::new(Arc::new(NoopNotifier)));
+            let keep_awake = Arc::new(KeepAwakeController::new(
+                Arc::new(NoopKeepAwake),
+                KeepAwakeMode::Off,
+            ));
+            WorkspaceService::new(
+                notifications,
+                keep_awake,
+                Arc::new(NoopSoundPlayer),
+                Some(path.clone()),
+            )
+        };
+
+        let service = with_path();
+        service
+            .create_space(CreateSpaceInput {
+                name: "w".into(),
+                root: root_path.clone(),
+                agent: "codex".into(),
+                account: "personal".into(),
+                folders: Some(vec![".".into()]),
+                accounts: None,
+                color: None,
+            })
+            .unwrap();
+        let tab = service
+            .open_session("w", "codex".into(), None, SessionMode::Chat)
+            .unwrap()
+            .id;
+        service.ensure_session(&tab);
+        let chat = service.get_chat(&tab).expect("a Codex chat");
+        chat.send_turn("hi", &[]).await;
+        let saved = |service: &WorkspaceService| {
+            service.metadata.lock().unwrap()[0]
+                .1
+                .sessions
+                .iter()
+                .find(|spec| spec.id == tab)
+                .and_then(|spec| spec.resume_id.clone())
+        };
+        for _ in 0..50 {
+            if saved(&service).is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(saved(&service).as_deref(), Some(THREAD));
+        drop(chat);
+        service.dispose();
+
+        // Codex's record of the conversation, as it keeps it.
+        let day = codex_home.path().join("sessions/2026/12/18");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(
+            day.join(format!("rollout-2026-12-18T22-42-59-{THREAD}.jsonl")),
+            [
+                format!(r#"{{"type":"session_meta","payload":{{"id":"{THREAD}","cwd":"{root_path}"}}}}"#),
+                r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}"#.to_string(),
+                r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}}"#.to_string(),
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+
+        // After a restart the tab still names the conversation, and opens with what was said.
+        let restored = with_path();
+        assert_eq!(saved(&restored).as_deref(), Some(THREAD));
+        restored.ensure_session(&tab);
+        let chat = restored.get_chat(&tab).expect("the Codex chat again");
+        let mut said = Vec::new();
+        for _ in 0..50 {
+            said = chat
+                .chat_log()
+                .snapshot()
+                .into_iter()
+                .filter_map(|event| match event {
+                    soromi_protocol::ChatEvent::User { text, .. }
+                    | soromi_protocol::ChatEvent::Assistant { text } => Some(text),
+                    _ => None,
+                })
+                .collect();
+            if !said.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(said, ["hi", "hello"]);
+        // Earlier conversations lists it for the workspace's folder.
+        let listed = crate::providers::provider("codex")
+            .unwrap()
+            .conversations(codex_home.path(), &root_path);
+        assert_eq!(listed.len(), 1);
+
+        drop(chat);
+        restored.dispose();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("CODEX_HOME") };
+        crate::home::set_soromi_home(None);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
     async fn set_resume_id_persists_for_the_tab() {
         let home = tempfile::tempdir().unwrap();
         crate::home::set_soromi_home(Some(home.path().to_path_buf()));
@@ -3737,6 +4295,8 @@ mod tests {
                 agent: "/bin/cat".into(),
                 account: "personal".into(),
                 folders: None,
+                accounts: None,
+                color: None,
             })
             .unwrap();
         let session = service.summaries()[0].sessions[0].id.clone();
@@ -3767,6 +4327,8 @@ mod tests {
             agent: "/bin/cat".into(),
             account: "personal".into(),
             folders: None,
+            accounts: None,
+            color: None,
         })
         .unwrap();
 
@@ -3802,6 +4364,8 @@ mod tests {
             agent: "/bin/cat".into(),
             account: "personal".into(),
             folders: None,
+            accounts: None,
+            color: None,
         })
         .unwrap();
         let session = hub.summaries()[0].sessions[0].id.clone();
@@ -3836,6 +4400,8 @@ mod tests {
             agent: "/bin/cat".into(),
             account: "personal".into(),
             folders: None,
+            accounts: None,
+            color: None,
         })
         .unwrap();
         let session = hub.summaries()[0].sessions[0].id.clone();
@@ -3883,6 +4449,8 @@ mod tests {
             agent: "/bin/cat".into(),
             account: "personal".into(),
             folders: None,
+            accounts: None,
+            color: None,
         })
         .unwrap();
         // The workspace binds two accounts to the agent: the first is what tabs follow.
@@ -4036,6 +4604,8 @@ mod tests {
             agent: "/bin/cat".into(),
             account: "personal".into(),
             folders: None,
+            accounts: None,
+            color: None,
         });
         assert!(result.is_err());
         crate::home::set_soromi_home(None);
@@ -4225,6 +4795,7 @@ mod tests {
             permission_mode: PermissionMode::default(),
             model: Some("sonnet".into()),
             effort: None,
+            pinned: None,
         };
         let service = service();
         service.register_space(PersistedSpace {
@@ -4323,6 +4894,7 @@ mod tests {
             permission_mode: PermissionMode::default(),
             model: None,
             effort: None,
+            pinned: None,
         };
 
         let service = service();
@@ -4424,6 +4996,7 @@ mod tests {
                 permission_mode: PermissionMode::default(),
                 model: None,
                 effort: None,
+                pinned: None,
             }],
             instructions: None,
             color: None,
@@ -4474,6 +5047,87 @@ mod tests {
                 .resume_conversation("kazomi", "c1", agent, "work".into(), SessionMode::Chat)
                 .is_ok(),
             "a conversation a tab shows is that tab, whoever asks"
+        );
+
+        service.dispose();
+        crate::home::set_soromi_home(None);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_space_is_made_with_every_agent_chosen_and_its_color() {
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+        let root = tempfile::tempdir().unwrap();
+        let service = service();
+        let login = |id: &str, agent: &str| AgentAccount {
+            id: id.into(),
+            agent: agent.into(),
+        };
+        let input = |name: &str, color: &str| CreateSpaceInput {
+            name: name.into(),
+            root: root.path().to_string_lossy().into_owned(),
+            agent: "/bin/cat".into(),
+            account: "personal".into(),
+            folders: None,
+            accounts: Some(vec![login("work", "codex"), login("personal", "/bin/cat")]),
+            color: Some(color.into()),
+        };
+        service.create_space(input("both", "#6B93D6")).unwrap();
+        let summary = service.summaries().remove(0);
+        // Its first tab's agent leads, each login is there once, and one tab is open.
+        assert_eq!(
+            summary.accounts,
+            [login("personal", "/bin/cat"), login("work", "codex")]
+        );
+        assert_eq!(summary.sessions.len(), 1);
+        assert_eq!(summary.color.as_deref(), Some("#6b93d6"));
+        assert!(service.create_space(input("bad", "red")).is_err());
+        assert_eq!(service.summaries().len(), 1);
+
+        service.dispose();
+        crate::home::set_soromi_home(None);
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn usage_is_told_for_every_login_signed_in_or_not() {
+        let home = tempfile::tempdir().unwrap();
+        crate::home::set_soromi_home(Some(home.path().to_path_buf()));
+        let service = service();
+        let login = |id: &str, agent: &str| AgentAccount {
+            id: id.into(),
+            agent: agent.into(),
+        };
+        for (name, agent) in [("out", "codex"), ("in", "grok")] {
+            let dir = home.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let config = serde_json::json!({ "configDir": dir });
+            let profile = serde_json::json!({ "name": name, "providers": { agent: config } });
+            let profile = serde_json::from_value(profile).unwrap();
+            crate::accounts::store::FileAccountManager
+                .save(&profile)
+                .unwrap();
+        }
+        std::fs::write(home.path().join("in/auth.json"), "{}").unwrap();
+
+        let asked = [
+            login("out", "codex"),
+            login("in", "grok"),
+            login("x", "nope"),
+        ];
+        let told = service.login_usage(&asked, false).await;
+        let seen: Vec<_> = told
+            .iter()
+            .map(|one| (one.account.as_str(), one.signed_in, one.usage.is_some()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("out", false, false),
+                ("in", true, false),
+                ("x", false, false)
+            ]
         );
 
         service.dispose();

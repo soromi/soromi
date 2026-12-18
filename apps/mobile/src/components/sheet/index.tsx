@@ -1,5 +1,5 @@
-import { useMemo } from 'react'
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, View } from 'react-native'
+import { useMemo, useRef } from 'react'
+import { Animated, KeyboardAvoidingView, Modal, Pressable, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 //Config
@@ -7,6 +7,9 @@ import { useTheme, useThemedStyles } from '@/config/theme'
 
 //Components
 import { Text } from '../text'
+
+//Hooks
+import { useRise } from './use-rise'
 
 //Constants
 import { SHEET } from './constants'
@@ -26,6 +29,11 @@ export const Sheet = (props: Props) => {
   const theme = useTheme()
   const styles = useThemedStyles(makeStyles)
   const insets = useSafeAreaInsets()
+  const rise = useRise(props.visible)
+
+  // What it held goes on showing while it leaves: whoever opened it may have let go of it already.
+  const held = useRef({ title: props.title, children: props.children })
+  if (props.visible) held.current = { title: props.title, children: props.children }
 
   // Clear of the home indicator.
   const inset = useMemo(
@@ -35,9 +43,9 @@ export const Sheet = (props: Props) => {
 
   return (
     <Modal
-      visible={props.visible}
+      visible={rise.mounted}
       transparent
-      animationType="fade"
+      animationType="none"
       // Drawn under the system bars, so the dimming covers the whole screen.
       statusBarTranslucent
       navigationBarTranslucent
@@ -45,19 +53,21 @@ export const Sheet = (props: Props) => {
       onRequestClose={props.onClose}
     >
       <KeyboardAvoidingView behavior="padding" style={styles.root}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={SHEET.dismiss}
-          style={styles.scrim}
-          onPress={props.onClose}
-        />
-        <View style={[styles.card, inset]}>
+        <Animated.View style={[styles.scrim, rise.scrim]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={SHEET.dismiss}
+            style={styles.dismiss}
+            onPress={props.onClose}
+          />
+        </Animated.View>
+        <Animated.View style={[styles.card, inset, rise.card]}>
           <View style={styles.grip} />
           <Text variant="label" tone="muted" style={styles.title}>
-            {props.title}
+            {held.current.title}
           </Text>
-          <ScrollView keyboardShouldPersistTaps="handled">{props.children}</ScrollView>
-        </View>
+          <ScrollView keyboardShouldPersistTaps="handled">{held.current.children}</ScrollView>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   )

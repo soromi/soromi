@@ -8,13 +8,16 @@ import {
   useState,
 } from 'react'
 
+//Packages
+import { WORKING_FIELD } from '@soromi/core'
+
 //Components
 import type { AgentOption } from '@soromi/core'
 import { AgentsPanel } from './agents-panel'
 import { Approval } from './approval'
 import { ChatRow } from './chat-row'
 import { Composer } from './composer'
-import { DotField, WORKING_FIELD } from './dot-field'
+import { DotField } from './dot-field'
 import { ComposerTray } from './composer-tray'
 import { ContextBanner } from './context-banner'
 import { QueuePanel } from './queue-panel'
@@ -46,6 +49,9 @@ export interface ChatViewProps {
   /** The assistant reply streaming in right now (cumulative text). Rendered as a live message at the
    * tail until the complete message lands in `events`. Empty/undefined means nothing is mid-stream. */
   streaming?: string
+  /** The live reply drawn by the app instead, in place of `streaming`: a node that follows the
+   * stream on its own, so each piece that arrives draws it and nothing else of the view. */
+  tail?: ReactNode
   /** The agent is mid-turn: shows a live working indicator (Claude's print mode rarely emits reasoning
    * text, so the turn's *state* is what tells the user it's alive). */
   working?: boolean
@@ -72,6 +78,10 @@ export interface ChatViewProps {
   queuePaused?: boolean
   /** Takes a queued message out: `send` sends it now, otherwise it is dropped. */
   onUnqueue?: (id: string, send: boolean) => void
+  /** Changes what a queued message says, keeping its place and its files. */
+  onEditQueued?: (id: string, text: string) => void
+  /** All of a queued message whose summary shows only its start. */
+  loadQueuedText?: (id: string) => Promise<string>
   /** Interrupts the running turn (the composer's stop button, shown while `working`). */
   onStop?: () => void
   /** Sub-agents the agent is running this turn (`Task` calls); shown as a panel over the composer. */
@@ -104,6 +114,9 @@ export interface ChatViewProps {
   onAgent?: (agent: string, account?: string) => void
   /** Hands the conversation over to another of the workspace's accounts for the same agent. */
   onHandOver?: (account: string, keep: boolean) => void
+  /** The model the account starts sessions with: `null` for the agent's built-in one, absent
+   * while unknown. Names what "Default" runs. */
+  savedModel?: string | null
   /** Context-window usage: current tokens and the model's limit, for the "context filling up" banner. */
   contextTokens?: number | null
   contextLimit?: number
@@ -129,6 +142,7 @@ export interface ChatViewProps {
 export function ChatView({
   events,
   streaming,
+  tail,
   working = false,
   workingSince,
   disabled = false,
@@ -140,6 +154,8 @@ export function ChatView({
   queued,
   queuePaused = false,
   onUnqueue,
+  onEditQueued,
+  loadQueuedText,
   onStop,
   subagents,
   onOpenAgent,
@@ -157,6 +173,7 @@ export function ChatView({
   agentOptions,
   onAgent,
   onHandOver,
+  savedModel,
   contextTokens,
   contextLimit = 200_000,
   onCommand,
@@ -193,7 +210,8 @@ export function ChatView({
     : undefined
   // The streaming reply (paced by a ~40×/sec timer) and the working clock (1×/sec) live in their own
   // isolated children — `StreamingTail` and `WorkingIndicator` — so their frequent ticks re-render
-  // just those nodes, not this whole view and every committed row.
+  // just those nodes, not this whole view and every committed row. The text itself still arrives as
+  // a prop unless the app passes `tail`, a node that reads the stream where it is drawn.
 
   // "Load earlier" prepends a page from the daemon. Anchor by distance-from-bottom so the view holds
   // its place when older messages land above (`null` = no pending load).
@@ -312,7 +330,7 @@ export function ChatView({
               ))}
             </>
           )}
-          <StreamingTail text={streaming?.trim() ? streaming : ''} />
+          {tail ?? <StreamingTail text={streaming?.trim() ? streaming : ''} />}
           {working && !approvals?.length && (
             <WorkingIndicator since={workingSince} tokens={contextTokens} />
           )}
@@ -352,6 +370,8 @@ export function ChatView({
                 paused={queuePaused}
                 disabled={disabled}
                 onUnqueue={onUnqueue}
+                onEdit={onEditQueued}
+                loadText={loadQueuedText}
               />
             )}
           </ComposerTray>
@@ -381,6 +401,7 @@ export function ChatView({
             agentOptions={agentOptions}
             onAgent={onAgent}
             onHandOver={onHandOver}
+            savedModel={savedModel}
             draftKey={draftKey}
           />
         </div>

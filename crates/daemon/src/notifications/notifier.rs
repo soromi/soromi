@@ -28,12 +28,14 @@ impl Notifier for MacNotifier {
             quote(&notification.message),
             quote(&notification.title),
         );
-        let _ = Command::new("osascript")
-            .args(["-e", &script])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        crate::system::finish_unattended(
+            Command::new("osascript")
+                .args(["-e", &script])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn(),
+        );
     }
 }
 
@@ -45,14 +47,16 @@ pub struct NotifySendNotifier {
 
 impl Notifier for NotifySendNotifier {
     fn notify(&self, notification: Notification) {
-        let _ = Command::new(&self.program)
-            .args(["--app-name=Soromi", "--"])
-            .arg(&notification.title)
-            .arg(&notification.message)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        crate::system::finish_unattended(
+            Command::new(&self.program)
+                .args(["--app-name=Soromi", "--"])
+                .arg(&notification.title)
+                .arg(&notification.message)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn(),
+        );
     }
 }
 

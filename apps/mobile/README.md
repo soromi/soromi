@@ -172,12 +172,12 @@ types`, never back. **Features never import each other.** What two of them need 
 |---|---|
 | `app/` | Route files. `_layout.tsx` sets up providers and renders the navigator. |
 | `screens/` | A screen composes features and components, reads the stores it needs, and owns navigation parameters. Grouped by area: `app/` (needs a pairing), `pairing/`. A screen is the one place two features meet; what two screens share of that (the sessions column, a session's panel) is in `shared/`. |
-| `features/` | One folder per domain (`sessions`, `chat`, `conversations`, `usage`, `terminal`, `browser`, `files`, `git`, `skills`, `panel`, `settings`, `pairing`, `workspaces`, `layout`). Its components, hooks, constants, types and pure helpers. No stores and no services live here. |
-| `components/` | Primitives built on `StyleSheet`: `Text`, `Button`, `IconButton`, `Icon`, `Chip`, `Input`, `Option`, `Sheet`, `Card`, `ActionRow`, `Backdrop`, `Segmented`, `Switch`, `KeyboardView`, `Loader`, `Logo`, `Markdown`, `Highlight`, `PageStream`, `Picture`, `PictureViewer`, `ProviderMark`, `ResizeHandle`, `StatusDot`, `SystemBars`, `Terminal`, `WorkingMark`. They know nothing about sessions or the daemon. |
+| `features/` | One folder per domain (`sessions`, `chat`, `conversations`, `usage`, `terminal`, `browser`, `files`, `git`, `review`, `skills`, `panel`, `settings`, `pairing`, `workspaces`, `integrations`, `layout`). Its components, hooks, constants, types and pure helpers. No stores and no services live here. |
+| `components/` | Primitives built on `StyleSheet`: `Text`, `Button`, `IconButton`, `Icon`, `Chip`, `Input`, `Option`, `Sheet`, `Card`, `ActionRow`, `Backdrop`, `Badge`, `DotField`, `IntegrationTile`, `PeakUsage`, `RepoPicker`, `Segmented`, `Shimmer`, `Switch`, `KeyboardView`, `Loader`, `Logo`, `Markdown`, `Highlight`, `PageStream`, `Picture`, `PictureViewer`, `ProviderMark`, `ResizeHandle`, `StatusDot`, `SystemBars`, `Terminal`, `WorkingMark`, `WorkspaceTile`. They know nothing about sessions or the daemon. |
 | `config/` | How the app is wired: settings, routes, the theme, runtime setup, and what the entry sets up before anything is drawn (`answers.ts`). |
-| `services/` | The transport to the daemon (`link.ts`), the computers the phone is paired with (`computers.ts`), the keychain (`keychain.ts`), the photo library and the camera (`photos.ts`), the phone's files (`documents.ts`), the clipboard (`clipboard.ts`), network changes (`network.ts`), the phone's notifications (`notifications.ts`), the answers given from them (`answers.ts`), time to finish in the background (`background.ts`), keeping the screen on (`screen.ts`) and what the phone is called (`device.ts`). |
+| `services/` | The transport to the daemon (`link.ts`), the computers the phone is paired with (`computers.ts`), the keychain (`keychain.ts`), the photo library and the camera (`photos.ts`), the phone's files (`documents.ts`), what the app keeps that may outgrow the keychain (`storage.ts`), the clipboard (`clipboard.ts`), network changes (`network.ts`), the phone's notifications (`notifications.ts`), the answers given from them (`answers.ts`), time to finish in the background (`background.ts`), keeping the screen on (`screen.ts`) and what the phone is called (`device.ts`). |
 | `modules/` | Native code of the app's own, as Expo modules, which autolinking finds there: `background-time` (iOS), the time an answer needs to be sent with the app out of sight. A change in it needs a new build. |
-| `states/` | State. The phone's own (`link`, `chat`, and `preferences`, which unpairing leaves alone), what it has looked at on the computer (`workspace`), and the daemon's mirror (`daemon`). |
+| `states/` | State. The phone's own (`link`, `chat`, and `preferences` and `seen`, which unpairing leaves alone), what it has looked at on the computer (`workspace`, `accounts`), and the daemon's mirror (`daemon`). |
 
 ### Routes
 
@@ -288,17 +288,20 @@ which layout that is, from the breakpoints in `config/layout.ts`:
   (`panel-body`), and used by both.
 - **A phone's home is two levels: the workspaces, then one workspace.** The home
   (`features/sessions/components/workspaces`) starts with what needs the person, from every
-  workspace (`getAttention`: a session stuck, waiting for an answer, or finished and not looked at,
-  the stuck first), then the workspaces, one row each: its name, how many sessions it has, and how
-  many are at work or finished. A tap opens the workspace's screen (`screens/app/workspace`): what
+  workspace (`getAttention`: a session stuck, waiting for an answer, or finished and not seen on this phone,
+  the stuck first; the finished are cleared from its head) and how many sessions are at work, then
+  the workspaces, one row each: its tile in its colour, its name, how many sessions it has, and how
+  many are at work or finished. A search over them finds a session in any of them. A tap opens the workspace's screen (`screens/app/workspace`): what
   can be done in it at the top, on one card (start a session, carry on an earlier conversation,
-  its usage), then its sessions, as rows or as cards, switched from its header and kept in
+  its pull requests, its usage), then its sessions by day (a day folds at a tap, and the idle ones
+  past today's are closed together), as rows or as cards, switched from its header and kept in
   `preferences`, with its settings beside the switch. The cards are as many to a row as fit
   (`useLayout().columns`).
 - **The sessions column of a wide screen is the desktop's sidebar instead**: every workspace with
   its sessions under it, only the first open to start with; a tap on a workspace's name opens or
   folds it, and that holds for as long as the app runs. Its heading starts a session (the plus)
-  and offers the rest from its dots (`WorkspaceMenu`: earlier conversations, usage, settings).
+  and offers the rest from its dots (`WorkspaceMenu`: earlier conversations, pull requests, usage,
+  settings).
 - **Screens do not slide in the wide layout.** There a screen takes the place of the one before
   it, as a pane does, and swapping the top screen while an earlier swap was still animating left
   Android showing both. The animation is chosen in `screens/root.tsx` by the layout.
@@ -341,19 +344,34 @@ which layout that is, from the breakpoints in `config/layout.ts`:
   back arrow; there the helper hands over an empty native title and draws ours (`HeaderTitle`, the
   type the wide layout's header uses) next to the arrow. iOS keeps its native title.
 - **A session's panel is reached by its views' icons** (`features/panel/components/tabs`): files,
-  skills, changes, terminals, and the Browser while the computer has it on. They sit in the session's header, where each opens the panel on
+  skills, changes, pull requests, terminals, and the Browser while the computer has it on. They sit in the session's header, where each opens the panel on
   that view, and at the top of the panel, where they move between views; never both at once.
-- **A choice among a few is a `Chip` that opens a `Sheet` of `Option`s** (the model, the permission
-  mode, the account), each picker keeping its own open state. In a form it is a field instead
-  (`ChoiceField` in `features/workspaces`): the height of a text box, its value and a chevron.
+- **A choice among a few is a `Chip` that opens a `Sheet` of `Option`s** (what a chat runs as, the
+  permission mode), each picker keeping its own open state. What a chat runs as is one chip, as on
+  the desktop (`RunPicker`): its account, model and effort, and handing the conversation over to
+  another account of the same agent.
 - **Controls share heights** (`theme.control`): a button, a text box, a form's picker and a row of
   a settings card are `md` (44), a small button `sm` (36). Set the height from there, never from
   padding alone, so what sits together lines up.
 - **Settings are cards of rows** (`Card` and `ActionRow` from `components/`, `Field` and
   `SwitchRow` from `features/workspaces`): a label above, the rows on one card with a hairline between them, and a line under
   it on what it does. A screen with several parts splits them into tabs (`Segmented`), as a
-  workspace's settings do (General, Agents, Advanced); what is edited there is saved from a bar
+  workspace's settings do (General, Agents, Integrations, More); what is edited there is saved from a bar
   that shows only while something has changed.
+- **Nothing that names something is cut to make room for what qualifies it.** A `Segmented`'s labels
+  are never shortened (its row scrolls where they do not fit), and a row's status goes on its
+  second line rather than in a badge that would squeeze its name.
+- **Movement is the desktop's, and says something is going on**: the dot field behind a new chat
+  (the workspace's colour), an agent at work (amber, rising behind the message box) and an empty
+  place (`DotField`), the pixel mark and the light across the working word (`WorkingMark`,
+  `Shimmer`), the pulse of a status that is live (`StatusDot`). `DotField` is the desktop's field
+  dot for dot: its presets and its numbers are `@soromi/core`'s (`dotFieldAt`), drawn here by a
+  shader, half the frames the screen can show, and only while it is in front (`active`). What folds
+  calls `animateFold` before its state changes. All of it stands still where the person asked the
+  phone for less movement (`useReducedMotion`).
+- **A workspace's colour is data**, as a file type's is: it comes from `@soromi/core`
+  (`workspaceColor`) and is handed on as `color`. An integration's mark and tile are artwork; the
+  marks are the desktop's, copied by `pnpm --dir apps/mobile gen:integrations`.
 - **What waits over the message box is one tab coming out of it** (`ChatTray`,
   `features/chat/components/tray`), as on the desktop: the context warning, the agents at work,
   the tool calls to answer, an MCP server's questions (`ServerQuestion`: what it asks and the form
@@ -415,7 +433,7 @@ type file, since its types are `@soromi/core`'s):
 - **A library the app wraps is imported in one file.** `expo-secure-store` only in
   `services/keychain.ts`, the transport only in `services/link.ts`, the photo picker only in
   `services/photos.ts`, the clipboard only in `services/clipboard.ts`, the network module only in
-  `services/network.ts`, the notifications module only in `services/notifications.ts`, keeping the screen on only in `services/screen.ts`, the document picker and the file system only in `services/documents.ts`, the status bar only in `components/system-bars`, the device module only in `services/device.ts`, the web view only in `components/terminal/index.tsx` and `components/page-stream/index.tsx`, the markdown parser only in `components/markdown/helpers.ts`, the code highlighter (highlight.js) only in `components/highlight/helpers.ts`, the icon set
+  `services/network.ts`, the notifications module only in `services/notifications.ts`, keeping the screen on only in `services/screen.ts`, the document picker only in `services/documents.ts`, the file system there and in `services/storage.ts`, the graphics view (expo-gl) only in `components/dot-field`, the status bar only in `components/system-bars`, the device module only in `services/device.ts`, the web view only in `components/terminal/index.tsx` and `components/page-stream/index.tsx`, the markdown parser only in `components/markdown/helpers.ts`, the code highlighter (highlight.js) only in `components/highlight/helpers.ts`, the icon set
   only in `components/icon/constants.ts`. Setup happens once, and swapping the library touches one
   file. Do the same for the next one (dates, say).
 - **Banners are the computer's.** The daemon decides when one is due (a task finished, an agent
@@ -495,20 +513,27 @@ type file, since its types are `@soromi/core`'s):
   first, searched by anything said in them (the computer reads them; the search waits for the
   typing to stop). A tap opens a session on it, its history shown (`resume-conversation`); one a
   session already shows opens that session. For now that is Claude's conversations.
-- **A workspace's plan usage is shown where it is used**: among its screen's actions
-  (`features/sessions/components/usage`), and in a line under a chat's box, as the desktop's status
-  bar has it (`features/usage/components/line`). Both show each agent's mark and the percent of its
-  five-hour window, amber from 75% and red from 90% (`usageLevel`, `@soromi/core`'s, as are the
-  names, the resets and the plan pages); the line adds when the first window resets. The action
-  opens the usage screen (`screens/app/usage`), the line a sheet over the chat (`UsageSheet`):
-  each window as a bar, when it rolls over, the plan, and the agent's plan page in the browser.
-  The computer reads it from the accounts the workspace's sessions run under and keeps a reading
-  for a quarter of an hour; the phone asks again that often while it is shown, and a pull, the
-  screen's header button or the sheet's has it read afresh (`hooks/use-usage`, shared by all).
-  Neither is there until a reading has something in it: a workspace with no sessions has no
-  agents to read.
+- **Plan usage is shown by account** (`hooks/use-login-usage`): among a workspace's actions, each
+  agent's mark and the percent of its fullest window; in a line under a chat's box, the account and
+  agent the session runs on and its percent. Amber from 80% and red from 95% (`usageLevel`,
+  `@soromi/core`'s, as are the names and the resets). The action opens the usage screen
+  (`screens/app/usage`), the line a sheet over the chat; both have this workspace's accounts or
+  every one, each login with its plan and a bar per window. Every account's is asked for only once
+  it is looked at. The computer keeps a reading for a quarter of an hour; the phone asks again that
+  often while it is shown, and a button has it read afresh.
+- **What was seen is this phone's own** (`states/seen`): a turn that ended since the session was
+  last in front of the person here reads as finished, as on the desktop, and opening it clears it.
+  It is kept in a small file, across launches and computers.
+- **Pull requests are the computer's** (`features/review`), read with GitHub's own tool there, for
+  the repository the changes show (`hooks/use-repo`): grouped by what they want, found by text,
+  number or link. "Review in a session" opens a chat with the request written in its box, as
+  worded in the desktop's settings, and never sends it.
+- **Accounts and integrations are only looked at** (`screens/app/accounts`, `integrations`, from
+  the app's settings; an account's integrations in a workspace's settings too). A login that is out
+  can be signed in to. The computer tells a phone which integrations there are and how each stands,
+  and none of what they are set up with: no command, header, variable, file or full address.
 - **An account's agent is signed in from the phone** (`features/workspaces/components/sign-in`),
-  from its row in a workspace's Agents tab, which says when its login is not signed in
+  from its row in a workspace's Agents tab or its account's screen, which say when its login is not signed in
   (`useLogin`, the computer checking the account's folder). The computer runs that agent's own
   sign-in (each provider says how, behind its provider in the daemon), told it is for a device:
   it opens no browser on the computer, and gives a page for the phone's browser, with a one-time
@@ -646,15 +671,16 @@ type file, since its types are `@soromi/core`'s):
 
 The gear in the header opens the app's own settings (`screens/app/settings`): what is about this
 phone, one section per subject: the computer (and unpairing), the connection, the appearance, and
-the relay the phone reaches the computer through. At its end is About (`screens/app/about`), as
+the relay the phone reaches the computer through, with the ways to the computer's accounts and
+integrations, to look at. At its end is About (`screens/app/about`), as
 the desktop's: this app's version (`appConfig.version`, from `app.json`) on the backdrop, the
 release the computer runs, and the docs.
 
 A workspace is set up from here as on the desktop (`features/workspaces`): the plus in the home's
-header creates one (folders picked from the computer's, an agent and an account, or a folder's own
-`soromi.space.json`), and the gear on a workspace's screen (or its dots in the sessions column)
-opens its settings (name, folders, the
-accounts each agent runs under, instructions, notifications, export, remove). The phone has no file
+header creates one (a name and a colour, folders picked from the computer's, the agents that work
+in it and the account each runs under, or a folder's own `soromi.space.json`), and the gear on a workspace's screen (or its dots in the sessions column)
+opens its settings (name, colour, folders, the
+accounts each agent runs under, the integrations they bring, instructions, notifications, export, remove). The phone has no file
 dialog of the computer's, so the daemon lists its folders (`browse-folders`). The rules and the
 messages are `@soromi/core`'s (`createSpaceMessage`, `updateSpaceMessage`), the desktop's too.
 

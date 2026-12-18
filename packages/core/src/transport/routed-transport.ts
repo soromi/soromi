@@ -1,5 +1,6 @@
 import { DirectTransport } from './direct-transport'
 import { RelayTransport } from './relay-transport'
+import { holdForLater } from './send-queue'
 
 //Types
 import type { ClientMessage, DeviceRoute, ServerMessage } from '@soromi/protocol'
@@ -11,12 +12,18 @@ import type { TransportOptions } from './web-socket-transport'
 const HEAD_START_MS = 300
 /** How long one attempt at a direct route may take before it is given up. */
 const PROBE_TIMEOUT_MS = 3000
-/** How often the direct routes are tried again while the relay is in use. */
+/**
+ * How often the direct routes are tried again while the relay is in use: soon at first, then less
+ * and less often while nothing changes. A phone away from the computer's network stays away, and
+ * each round is a handful of sockets its radio has to wake for. A change of network, or of the
+ * addresses the daemon gives, is tried at once and starts the wait over.
+ */
 const REPROBE_MS = 30_000
+const REPROBE_LONGEST_MS = 5 * 60_000
 /** How often the link in use is looked at. */
 const CHECK_EVERY_MS = 2500
 /** How long the link in use may say nothing before the daemon is asked to answer. */
-const QUIET_MS = 7500
+const QUIET_MS = 15_000
 /** The same, when something is about to be sent: a message into a dead link is simply lost. */
 const QUIET_BEFORE_SEND_MS = 4000
 /** How long the daemon has to answer before the link is taken for dead. */
@@ -97,7 +104,9 @@ export class RoutedTransport implements Transport {
   private queued: ClientMessage[] = []
   private closed = true
   private headStart: ReturnType<typeof setTimeout> | null = null
-  private reprobe: ReturnType<typeof setInterval> | null = null
+  private reprobe: ReturnType<typeof setTimeout> | null = null
+  /** The wait before the direct routes are tried next. */
+  private reprobeIn = REPROBE_MS
   private checkEvery: ReturnType<typeof setInterval> | null = null
   /** The check waiting for an answer: when it gives up, and the timer that does. */
   private verifying: { deadline: number; timeout: ReturnType<typeof setTimeout> } | null = null
@@ -121,9 +130,8 @@ export class RoutedTransport implements Transport {
   connect(): void {
     this.teardown()
     this.closed = false
-    this.reprobe = setInterval(() => {
-      if (this.active?.route !== 'direct') this.probeDirect()
-    }, REPROBE_MS)
+    this.reprobeIn = REPROBE_MS
+    this.armReprobe()
     this.checkEvery = setInterval(() => {
       if (this.quietFor(QUIET_MS)) this.verify()
     }, CHECK_EVERY_MS)
@@ -134,7 +142,7 @@ export class RoutedTransport implements Transport {
 
   send(message: ClientMessage): void {
     if (!this.active) {
-      this.queued.push(message)
+      holdForLater(this.queued, message)
       return
     }
     // Nothing says whether this arrives. If the link has been quiet, find out now.
@@ -321,6 +329,9 @@ export class RoutedTransport implements Transport {
   private probeDirect(afresh = false): void {
     if (this.closed) return
     if (afresh) {
+      // Something changed: the next rounds are soon again.
+      this.reprobeIn = REPROBE_MS
+      this.armReprobe()
       for (const probe of this.probes.values()) {
         clearTimeout(probe.timeout)
         probe.link.close()
@@ -545,6 +556,18 @@ export class RoutedTransport implements Transport {
     this.routes = routes
     for (const listener of this.routesListeners) listener(routes)
     if (this.active?.route !== 'direct') this.probeDirect(true)
+  }
+
+  /** Sets the next round of tries at the direct routes, each a little later than the last. */
+  private armReprobe(): void {
+    if (this.reprobe) clearTimeout(this.reprobe)
+    this.reprobe = setTimeout(() => {
+      this.reprobe = null
+      if (this.closed) return
+      if (this.active?.route !== 'direct') this.probeDirect()
+      this.reprobeIn = Math.min(this.reprobeIn * 2, REPROBE_LONGEST_MS)
+      this.armReprobe()
+    }, this.reprobeIn)
   }
 
   private emitMessage(message: ServerMessage): void {

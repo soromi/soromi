@@ -26,15 +26,19 @@ where
     let mut partial: Vec<u8> = Vec::new();
 
     loop {
-        if let Ok(mut file) = tokio::fs::File::open(&path).await {
-            let len = file.metadata().await.map(|meta| meta.len()).unwrap_or(0);
+        // Its size is asked first, and the file opened only when there is more to read: most
+        // rounds, on a session that is waiting, there is not.
+        if let Ok(len) = tokio::fs::metadata(&path).await.map(|meta| meta.len()) {
             if len < offset {
                 offset = 0;
                 partial.clear();
                 on_restart();
             }
 
-            if len > offset && file.seek(std::io::SeekFrom::Start(offset)).await.is_ok() {
+            if len > offset
+                && let Ok(mut file) = tokio::fs::File::open(&path).await
+                && file.seek(std::io::SeekFrom::Start(offset)).await.is_ok()
+            {
                 let mut chunk = Vec::new();
                 if let Ok(read) = file.read_to_end(&mut chunk).await {
                     offset += read as u64;
@@ -55,15 +59,21 @@ where
     P: FnMut(&str) -> Vec<ChatEvent>,
     F: FnMut(Vec<ChatEvent>),
 {
-    while let Some(newline) = partial.iter().position(|&byte| byte == b'\n') {
-        let line: Vec<u8> = partial.drain(..=newline).collect();
-        if let Ok(text) = std::str::from_utf8(&line) {
+    // Lines are read where they lie and the buffer is cut once at the end: taking each line off
+    // the front would move everything after it, every time, which on a first read of a long
+    // transcript is the whole file moved once per line.
+    let mut consumed = 0;
+    while let Some(newline) = partial[consumed..].iter().position(|&byte| byte == b'\n') {
+        let end = consumed + newline;
+        if let Ok(text) = std::str::from_utf8(&partial[consumed..end]) {
             let events = parse(text.trim_end());
             if !events.is_empty() {
                 on_events(events);
             }
         }
+        consumed = end + 1;
     }
+    partial.drain(..consumed);
 }
 
 #[cfg(test)]

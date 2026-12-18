@@ -1,8 +1,7 @@
 'use client'
 
 import { cn } from '../../lib/utils'
-import { motion } from 'motion/react'
-import { type CSSProperties, type ElementType, type JSX, memo, useMemo } from 'react'
+import { type CSSProperties, type ElementType, memo, useMemo } from 'react'
 
 export type TextShimmerProps = {
   children: string
@@ -12,6 +11,8 @@ export type TextShimmerProps = {
   spread?: number
 }
 
+// The band crosses the text as a CSS animation (`soromi-shimmer`, in theme.css): the browser runs
+// it without a script computing each frame, for as long as the text is shown.
 const ShimmerComponent = ({
   children,
   as: Component = 'p',
@@ -19,34 +20,27 @@ const ShimmerComponent = ({
   duration = 2,
   spread = 2,
 }: TextShimmerProps) => {
-  const MotionComponent = motion.create(Component as keyof JSX.IntrinsicElements)
-
   const dynamicSpread = useMemo(() => (children?.length ?? 0) * spread, [children, spread])
 
   return (
-    <MotionComponent
-      animate={{ backgroundPosition: '0% center' }}
+    <Component
       className={cn(
         'relative inline-block bg-[length:250%_100%,auto] bg-clip-text text-transparent',
         '[--bg:linear-gradient(90deg,#0000_calc(50%-var(--spread)),var(--color-background),#0000_calc(50%+var(--spread)))] [background-repeat:no-repeat,padding-box]',
         className,
       )}
-      initial={{ backgroundPosition: '100% center' }}
       style={
         {
           '--spread': `${dynamicSpread}px`,
           backgroundImage:
             'var(--bg), linear-gradient(var(--color-muted-foreground), var(--color-muted-foreground))',
+          backgroundPosition: '100% center',
+          animation: `soromi-shimmer ${duration}s linear infinite`,
         } as CSSProperties
       }
-      transition={{
-        repeat: Number.POSITIVE_INFINITY,
-        duration,
-        ease: 'linear',
-      }}
     >
       {children}
-    </MotionComponent>
+    </Component>
   )
 }
 

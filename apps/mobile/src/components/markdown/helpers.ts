@@ -97,10 +97,10 @@ const toTable = (table: Tokens.Table, key: string): TableNode => ({
   ),
 })
 
-const toBlocks = (tokens: Token[], path: string): BlockNode[] => {
+const toBlocks = (tokens: Token[], path: string, from = 0): BlockNode[] => {
   const blocks: BlockNode[] = []
-  for (const [index, token] of tokens.entries()) {
-    const key = `${path}.${index}`
+  for (const [at, token] of tokens.entries()) {
+    const key = `${path}.${from + at}`
     switch (token.type) {
       case 'heading': {
         const heading = token as Tokens.Heading
@@ -176,7 +176,36 @@ const toBlocks = (tokens: Token[], path: string): BlockNode[] => {
  * Text that stops mid-syntax (a reply still streaming in) parses as far as it goes: an open code
  * fence is a code block, an unfinished emphasis is plain text.
  */
-export const parseMarkdown = (text: string): BlockNode[] => toBlocks(lexer(text), 'b')
+export const parseMarkdown = (text: string): BlockNode[] => {
+  const tokens = lexer(text)
+  // A link written by reference reads differently once its address is given further down.
+  const links = Object.keys(tokens.links).length
+
+  return tokens.flatMap((token, index) => {
+    const source = `${index}\u0000${links}\u0000${token.raw}`
+    let blocks = read.get(source)
+    if (blocks) {
+      read.delete(source)
+    } else {
+      blocks = toBlocks([token], 'b', index)
+      if (read.size >= MARKDOWN.remembered) {
+        const oldest = read.keys().next().value
+        if (oldest !== undefined) read.delete(oldest)
+      }
+    }
+    read.set(source, blocks)
+
+    return blocks
+  })
+}
+
+/**
+ * The blocks last read from each piece of a message, by where it stands and what it says, most
+ * recently used last. A reply streaming in is read again every time it grows, and all of it but
+ * its last piece says what it said before: those come back as the very same blocks, which is what
+ * lets a block that did not change skip being drawn again.
+ */
+const read = new Map<string, BlockNode[]>()
 
 /** What stands in front of a list item. */
 export const getMarker = (

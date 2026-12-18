@@ -7,6 +7,10 @@ import {
   DropdownMenuTrigger,
   cn,
 } from '@soromi/ui'
+import { Check } from 'lucide-react'
+
+//Constants
+import { FOLDER_MENU, FOLDER_ROW } from '@/shared/folder-menu'
 
 /**
  * Which of a workspace's repositories a panel shows, when it has more than one: the root ("") and
@@ -47,15 +51,16 @@ export function RepoPicker({
           </svg>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-[200px]">
+      <DropdownMenuContent align="start" className={FOLDER_MENU}>
         {repos.map((repo) => (
           <DropdownMenuItem
             key={repo || 'root'}
             title={repo || undefined}
             onSelect={() => onSelect(repo)}
-            className={cn(repo === folder && 'text-[var(--soromi-accent)]')}
+            className={cn(FOLDER_ROW, repo === folder && 'text-[var(--soromi-text)]')}
           >
-            {repoLabel(repo)}
+            <span className="min-w-0 flex-1 truncate">{repoLabel(repo)}</span>
+            {repo === folder && <Check className="text-[var(--soromi-accent)]" />}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

@@ -1,6 +1,7 @@
 import {
   agentLabel,
   agentOptionKey,
+  defaultModelLine,
   effortLabel as labelFor,
   isCurrentAgent,
   selectedEffort,
@@ -53,6 +54,7 @@ export function ModelAccountMenu({
   agentOptions = [],
   onAgent,
   onHandOver,
+  savedModel,
 }: {
   agent?: string
   account?: string
@@ -68,6 +70,9 @@ export function ModelAccountMenu({
   /** Hands the conversation over to another of the workspace's accounts for the same agent (see
    * `HandOverDialog`). Absent: no handing over from here. */
   onHandOver?: (account: string, keep: boolean) => void
+  /** The model the account starts sessions with: `null` for the agent's built-in one, absent
+   * while unknown. "Default" runs it, so its row says which it is. */
+  savedModel?: string | null
 }) {
   const catalog = onModel ? modelCatalog(agent) : null
   // Another agent is a switch (a fresh conversation there); another account of the same agent
@@ -214,7 +219,8 @@ export function ModelAccountMenu({
                 <span className="min-w-0 flex-1 truncate">
                   <span className="text-[var(--soromi-text)]">{option.label}</span>
                   <span className="ml-2 text-[12px] text-[var(--soromi-text-faint)]">
-                    {option.description}
+                    {(option.value === null && defaultModelLine(catalog, savedModel)) ||
+                      option.description}
                   </span>
                 </span>
                 {option.value === current.value && (

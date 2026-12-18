@@ -12,7 +12,8 @@
     "doctor": "expo-doctor",
     "test": "vitest run",
     "eas-build-post-install": "pnpm --dir ../.. install --frozen-lockfile --filter @soromi/core... --filter @soromi/protocol... && pnpm --dir ../.. --filter @soromi/protocol build",
-    "gen:terminal": "node scripts/gen-terminal.mjs"
+    "gen:terminal": "node scripts/gen-terminal.mjs",
+    "gen:integrations": "node scripts/gen-integrations.mjs"
   },
   "dependencies": {
     "@soromi/core": "link:../../packages/core",
@@ -26,6 +27,7 @@
     "expo-device": "~57.0.2",
     "expo-document-picker": "~57.0.3",
     "expo-file-system": "~57.0.7",
+    "expo-gl": "~57.0.5",
     "expo-image-picker": "~57.0.20",
     "expo-keep-awake": "~57.0.2",
     "expo-linking": "~57.0.12",

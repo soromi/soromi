@@ -49,6 +49,10 @@ export const RootNavigator = () => {
       // there: picking another session swaps the top screen, and a second swap arriving while the
       // first was still sliding left Android with both on screen, one part-way across the other.
       animation: wide ? NAVIGATION.animation.wide : NAVIGATION.animation.narrow,
+      // A screen under another is not drawn again while it is covered: a conversation behind its
+      // panel would otherwise redraw for every piece of a reply nobody is looking at. It catches
+      // up when it is back on top.
+      freezeOnBlur: true,
     }),
     [theme, wide],
   )
@@ -82,6 +86,12 @@ export const RootNavigator = () => {
           <Stack.Screen name="workspace/[name]/usage" options={NAVIGATION.screens.usage} />
           <Stack.Screen name="workspace/[name]/file" options={NAVIGATION.screens.file} />
           <Stack.Screen name="workspace/[name]/diff" options={NAVIGATION.screens.diff} />
+          <Stack.Screen name="workspace/[name]/reviews" options={NAVIGATION.screens.reviews} />
+          <Stack.Screen name="workspace/[name]/pull" options={NAVIGATION.screens.pull} />
+          <Stack.Screen name="accounts" options={NAVIGATION.screens.accounts} />
+          <Stack.Screen name="account/[name]" options={NAVIGATION.screens.account} />
+          <Stack.Screen name="integrations" options={NAVIGATION.screens.integrations} />
+          <Stack.Screen name="integration/[key]" options={NAVIGATION.screens.integration} />
         </Stack>
       </View>
     </View>

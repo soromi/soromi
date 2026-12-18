@@ -37,7 +37,11 @@ import SettingsSvg from '@/assets/icons/settings.svg?react'
 
 //Types
 import type { SessionBucket } from '@soromi/client'
-import type { SessionSummary } from '@soromi/protocol'
+import type { SessionSummary, WorkspaceSummary } from '@soromi/protocol'
+
+/** Stable stand-ins for a workspace that is not there, so nothing is worked out again for them. */
+const NO_SESSIONS: SessionSummary[] = []
+const NO_BINDINGS: WorkspaceSummary['accounts'] = []
 
 /** The section label over the sessions and inside a group's header. */
 const SECTION_LABEL = 'text-[10.5px] text-[var(--soromi-text-faint)] uppercase tracking-[0.09em]'
@@ -46,12 +50,18 @@ const SECTION_LABEL = 'text-[10.5px] text-[var(--soromi-text-faint)] uppercase t
 const NEW_CLASS =
   'inline-flex cursor-pointer appearance-none items-center gap-[5px] rounded-[6px] border-none bg-transparent px-[7px] py-[3px] text-[11.5px] text-[var(--soromi-text-faint)] hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-accent)] data-[state=open]:text-[var(--soromi-accent)]'
 
-/** Which day groups start open: today's and this week's; older sessions stay folded. */
-const OPEN_GROUPS: Record<SessionBucket, boolean> = { today: true, week: true, older: false }
+/** Which groups start open: the pinned ones, today's and this week's; older ones stay folded. */
+const OPEN_GROUPS: Record<SessionBucket, boolean> = {
+  pinned: true,
+  today: true,
+  week: true,
+  older: false,
+}
 
 /**
  * The list beside the rail: the "Needs you" card, then the active workspace: its name, settings,
- * a search of every workspace's sessions, and its own sessions by day (today, this week, older),
+ * a search of every workspace's sessions, and its own sessions: the pinned ones, then by day
+ * (today, this week, older),
  * with "Earlier conversations" at the end for the ones that were closed.
  */
 export function WorkspacePane({ now }: { now: number }) {
@@ -116,10 +126,31 @@ export function WorkspacePane({ now }: { now: number }) {
     (id: string, title: string) => transport.send({ type: 'rename-session', session: id, title }),
     [transport],
   )
+  const handlePin = useCallback(
+    (id: string, pinned: boolean) => transport.send({ type: 'pin-session', session: id, pinned }),
+    [transport],
+  )
   const handleClose = useCallback(
     (id: string) => transport.send({ type: 'close-session', session: id }),
     [transport],
   )
+
+  // Worked out again only when what they are made from changes: this pane draws whenever a session
+  // anywhere does (another workspace's status, its line of activity), which leaves these as they were.
+  const current = workspaceName ? activeSession[workspaceName] : undefined
+  const sessions = workspace?.sessions ?? NO_SESSIONS
+  const bound = workspace?.accounts ?? NO_BINDINGS
+  // Each session's status as this window shows it: a turn that ended since it was last in view
+  // reads as finished; the one on screen is always seen.
+  const statusOf = useCallback(
+    (session: SessionSummary) =>
+      viewedStatus(session, session.id === current ? Number.POSITIVE_INFINITY : seen[session.id]),
+    [current, seen],
+  )
+  const groups = useMemo(() => groupSessions(sessions, now, statusOf), [sessions, now, statusOf])
+  // The agents "New" offers: the workspace's bound agents; more than one turns it into a picker.
+  // Each starts a chat (a session can be switched to a terminal later).
+  const newSessionAgents = useMemo(() => agentOptionsFor(bound, profiles, false), [bound, profiles])
 
   if (!workspace) {
     return (
@@ -140,17 +171,6 @@ export function WorkspacePane({ now }: { now: number }) {
     )
   }
 
-  const current = activeSession[workspace.name]
-  const sessions = workspace.sessions
-  // Each session's status as this window shows it: a turn that ended since it was last in view
-  // reads as finished; the one on screen is always seen.
-  const statusOf = (session: SessionSummary) =>
-    viewedStatus(session, session.id === current ? Number.POSITIVE_INFINITY : seen[session.id])
-  const groups = groupSessions(sessions, now, statusOf)
-
-  // The agents "New" offers: the workspace's bound agents; more than one turns it into a picker.
-  // Each starts a chat (a session can be switched to a terminal later).
-  const newSessionAgents = agentOptionsFor(workspace.accounts, profiles, false)
   const openNewSession = (choice?: { agent: string; account?: string }) => {
     const { agent, account } = sessionAgentFor(workspace.accounts, profiles, choice)
     transport.send({
@@ -295,7 +315,10 @@ export function WorkspacePane({ now }: { now: number }) {
           <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden px-2 pb-3">
             {groups.map((group) => {
               const open = openGroups[group.id]
-              const toClose = group.id === 'today' ? [] : closable(group.sessions)
+              // Today's are being worked on, and pinned ones are kept on purpose: neither offers
+              // "Close all".
+              const toClose =
+                group.id === 'today' || group.id === 'pinned' ? [] : closable(group.sessions)
               return (
                 <div key={group.id} className="group/day">
                   <div className="flex items-center">
@@ -331,9 +354,11 @@ export function WorkspacePane({ now }: { now: number }) {
                         label={sessionLabel(session, sessions)}
                         status={statusOf(session)}
                         active={session.id === current}
+                        pinned={session.pinned != null}
                         now={now}
                         onSelect={handleSelect}
                         onRename={handleRename}
+                        onPin={handlePin}
                         onClose={handleClose}
                       />
                     ))}

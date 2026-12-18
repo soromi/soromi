@@ -15,16 +15,20 @@ import {
   isImage,
   clip,
   getDiffText,
+  getEffortFill,
   getEncodedSize,
   getMoreLabel,
   getNoticeText,
   getQueueLabel,
   getRowKey,
+  getRunLabel,
   getSwitchMessage,
   getWorkingMeta,
   hasMessage,
+  splitModels,
   toModelKey,
   toRows,
+  toStreamingRow,
 } from './helpers'
 
 //Type
@@ -43,6 +47,11 @@ test('the conversation is listed newest first, with the streaming reply as the n
     'one',
   ])
   expect(toRows(undefined, '')).toEqual([])
+})
+
+test('the streaming reply is a row of its own, and none when nothing is streaming', () => {
+  expect(toStreamingRow('so far')).toEqual({ key: 'streaming', kind: 'assistant', text: 'so far' })
+  expect(toStreamingRow('')).toBeNull()
 })
 
 test('a settled message keeps its key when more arrive, so its row is not redrawn', () => {
@@ -170,21 +179,40 @@ test('the default model has a key of its own, and is found by it', () => {
 })
 
 test('switching agent says which one, and that the conversation starts over', () => {
-  const message = getSwitchMessage({ agent: 'codex', accountLabel: 'work', label: 'Codex' }, false)
+  const message = getSwitchMessage({ agent: 'codex', accountLabel: 'work', label: 'Codex' })
 
   expect(message).toContain('Codex (work)')
   expect(message).toContain('new conversation')
 })
 
-test('moving to another account of an agent that carries it says the conversation goes on', () => {
-  const message = getSwitchMessage(
-    { agent: 'claude', accountLabel: 'Bookr2', label: 'Claude' },
-    true,
-  )
+test('the chip says the model, its effort and the account', () => {
+  const known: ProviderModels = {
+    models: [
+      { value: null, label: 'Opus', description: '', effort: true },
+      { value: 'haiku', label: 'Haiku', description: '', effort: false },
+    ],
+    effortLevels: ['low', 'high'],
+    effortLabels: {},
+    defaultEffort: 'high',
+  } as unknown as ProviderModels
 
-  expect(message).toContain('Claude (Bookr2)')
-  expect(message).toContain('this conversation')
-  expect(message).not.toContain('new conversation')
+  expect(getRunLabel(known, null, 'low', 'work')).toMatch(/^Opus · \S+ · work$/)
+  // A model that takes no effort says none, and an agent that lists no models its account alone.
+  expect(getRunLabel(known, 'haiku', 'low', 'work')).toBe('Haiku · work')
+  expect(getRunLabel(undefined, null, null, 'work')).toBe('work')
+})
+
+test('models past the first few fold away, unless that would hide only one', () => {
+  const models = Array.from({ length: 7 }, (_, at) => ({ label: `m${at}` })) as never[]
+
+  expect(splitModels(models, 5).older).toHaveLength(2)
+  expect(splitModels(models.slice(0, 6), 5).older).toEqual([])
+})
+
+test('the effort ladder is filled up to its level', () => {
+  expect(getEffortFill(0, 4)).toBe('0%')
+  expect(getEffortFill(3, 4)).toBe('100%')
+  expect(getEffortFill(0, 1)).toBe('0%')
 })
 
 const field = (

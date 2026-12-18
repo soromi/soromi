@@ -1,9 +1,14 @@
 import {
   conversationAge,
+  groupSessions,
+  needsYou,
   runningAgents,
+  sameLogin,
   sessionLabel,
   sessionStatus,
-  usageSummary,
+  usagePeak,
+  viewedStatus,
+  workspaceColor,
 } from '@soromi/core'
 
 //Config
@@ -13,10 +18,19 @@ import { routes } from '@/config/router'
 import { SESSIONS } from './constants/sessions'
 
 //Type
-import type { AgentUsage, SessionSummary, WorkspaceSummary } from '@soromi/protocol'
+import type { Login, SeenSessions, SessionBucket } from '@soromi/core'
+import type { LoginUsage, SessionSummary, Status, WorkspaceSummary } from '@soromi/protocol'
 import type { Href } from 'expo-router'
 import type { SessionsView } from '@/states/preferences/preferences.state.type'
-import type { Attention, BannerView, PendingSession, SessionSection, Tally } from './types'
+import type {
+  Attention,
+  BannerView,
+  DayGroup,
+  Found,
+  PendingSession,
+  SessionSection,
+  Tally,
+} from './types'
 
 /** A session's name as the desktop shows it: its own title, what its conversation is about, or
  * the account it runs under. */
@@ -25,26 +39,27 @@ export const getSessionName = (session: SessionSummary, peers: SessionSummary[])
 
 /**
  * What a session is up to, in a line: what it reports doing, the agents it left running in the
- * background once its own turn is over, or what its status says.
+ * background once its own turn is over, or what its status says. `status` is the one the list
+ * shows, where finished means not seen here yet.
  */
-export const getSessionDetail = (session: SessionSummary): string => {
+export const getSessionDetail = (session: SessionSummary, status: Status): string => {
   if (session.activity) return session.activity
   const background = runningAgents(session)
   if (background > 0 && sessionStatus(session) !== session.status) {
     return `${background} ${background === 1 ? SESSIONS.agents.one : SESSIONS.agents.many}`
   }
-  if (session.status === 'idle') return SESSIONS.modes[session.mode]
+  if (status === 'idle') return SESSIONS.modes[session.mode]
 
-  return SESSIONS.detail[session.status]
+  return SESSIONS.detail[status]
 }
 
 /**
  * A session's line under its name: what it is up to, and how long ago it last changed ("Finished
  * · 2h ago"). One at work says only what it is doing, which is now. `now` is Unix seconds.
  */
-export const getSessionLine = (session: SessionSummary, now: number): string => {
-  const detail = getSessionDetail(session)
-  if (session.updated === undefined || sessionStatus(session) === 'thinking') return detail
+export const getSessionLine = (session: SessionSummary, status: Status, now: number): string => {
+  const detail = getSessionDetail(session, status)
+  if (session.updated === undefined || status === 'thinking') return detail
 
   return `${detail}${SESSIONS.separator}${conversationAge(session.updated, now)}`
 }
@@ -67,20 +82,22 @@ export const getSessionCount = (count: number): string =>
 
 /**
  * The sessions that need the person, across every workspace: stuck first, then waiting for an
- * answer, then finished and not looked at since. Each keeps its workspace's order within that.
+ * answer, then finished and not seen here since, each the latest first.
  */
-export const getAttention = (workspaces: WorkspaceSummary[]): Attention[] => {
-  const order = SESSIONS.attention.statuses
-  const found = workspaces.flatMap((workspace) =>
-    workspace.sessions
-      .filter((session) => order.includes(sessionStatus(session)))
-      .map((session) => ({ session, workspace: workspace.name, peers: workspace.sessions })),
-  )
+export const getAttention = (workspaces: WorkspaceSummary[], seen: SeenSessions): Attention[] =>
+  needsYou(workspaces, seen).map((item) => ({
+    ...item,
+    color: getWorkspaceColor(workspaces, item.workspace),
+    peers: workspaces.find((workspace) => workspace.name === item.workspace)?.sessions ?? [],
+  }))
 
-  return found.sort(
-    (a, b) => order.indexOf(sessionStatus(a.session)) - order.indexOf(sessionStatus(b.session)),
-  )
-}
+/** A workspace's colour: the one chosen for it, or the one its name comes to. */
+export const getWorkspaceColor = (workspaces: WorkspaceSummary[], name: string): string =>
+  workspaceColor(name, workspaces.find((workspace) => workspace.name === name)?.color)
+
+/** The finished ones of what needs the person: those that are cleared by counting them as seen. */
+export const getFinished = (items: Attention[]): SessionSummary[] =>
+  items.filter((item) => item.status === 'done').map((item) => item.session)
 
 export const getAttentionKey = (item: Attention): string => item.session.id
 
@@ -102,12 +119,11 @@ export const getUsageHref = (workspace: string): Href => ({
   params: { name: workspace },
 })
 
-/** The usage row as a screen reader says it: "Usage: Claude 9%, Codex 62%". */
-export const getUsageLabel = (agents: AgentUsage[]): string => {
-  const summary = usageSummary(agents)
-
-  return summary ? `${SESSIONS.usage.label}: ${summary}` : SESSIONS.usage.label
-}
+/** Where a workspace's pull requests are. */
+export const getReviewsHref = (workspace: string): Href => ({
+  pathname: routes.app.reviews,
+  params: { name: workspace },
+})
 
 /** Where a session's conversation lives. */
 export const getSessionHref = (id: string): Href => ({
@@ -148,11 +164,71 @@ export const getOtherView = (view: SessionsView): SessionsView =>
   view === 'list' ? 'grid' : 'list'
 
 /** How many of a workspace's sessions are at work or stuck, and how many have finished. */
-export const getTally = (sessions: SessionSummary[]): Tally => ({
-  running: sessions.filter((session) => SESSIONS.tally.running.includes(sessionStatus(session)))
-    .length,
-  review: sessions.filter((session) => sessionStatus(session) === 'done').length,
-})
+export const getTally = (sessions: SessionSummary[], seen: SeenSessions): Tally => {
+  const statuses = sessions.map((session) => viewedStatus(session, seen[session.id]))
+
+  return {
+    running: statuses.filter((status) => SESSIONS.tally.running.includes(status)).length,
+    review: statuses.filter((status) => status === 'done').length,
+  }
+}
+
+/** Whether something in a workspace is at work. */
+export const isRunning = (workspace: WorkspaceSummary): boolean =>
+  workspace.sessions.some((session) => sessionStatus(session) === 'thinking')
+
+/**
+ * A workspace's sessions, the pinned ones first and then by when they were last at work, each
+ * group in rows of `columns`. A group
+ * that is folded keeps its heading and lists none. `folded` has what was folded or opened by hand:
+ * until then, only the older ones are.
+ */
+export const toDayGroups = (
+  sessions: SessionSummary[],
+  seen: SeenSessions,
+  now: number,
+  columns: number,
+  folded: Partial<Record<SessionBucket, boolean>>,
+): DayGroup[] =>
+  groupSessions(sessions, now, (session) => viewedStatus(session, seen[session.id])).map(
+    (group) => {
+      const open = !(folded[group.id] ?? SESSIONS.days.folded.includes(group.id))
+
+      return {
+        ...group,
+        open,
+        // Today's are what is being worked on, and pinned ones are kept on purpose: closing them
+        // all is not offered.
+        closable:
+          group.id === 'today' || group.id === 'pinned' ? [] : getClosable(group.sessions, seen),
+        data: open ? toCardRows(group.sessions, columns) : [],
+      }
+    },
+  )
+
+/** The sessions of a group that closing them all would close: idle, with nothing queued. */
+export const getClosable = (sessions: SessionSummary[], seen: SeenSessions): SessionSummary[] =>
+  sessions.filter(
+    (session) =>
+      viewedStatus(session, seen[session.id]) === 'idle' && !(session.queued?.length ?? 0),
+  )
+
+/** Each agent's fullest window among a workspace's logins, for the agents that tell any. */
+export const toPeaks = (
+  usage: LoginUsage[],
+  logins: Login[],
+): { agent: string; percent: number }[] => {
+  const peaks = new Map<string, number>()
+  for (const one of usage) {
+    const percent = usagePeak(one.usage)
+    if (percent === null || !logins.some((login) => sameLogin(login, one))) continue
+    peaks.set(one.agent, Math.max(percent, peaks.get(one.agent) ?? 0))
+  }
+
+  return [...peaks].map(([agent, percent]) => ({ agent, percent }))
+}
+
+export const getFoundKey = (found: Found): string => found.session.id
 
 /**
  * The session that appeared in a workspace since a new one was asked for, if that was recent

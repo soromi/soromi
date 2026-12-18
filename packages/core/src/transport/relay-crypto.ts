@@ -15,6 +15,8 @@ const RANDOM_LEN = 32
 
 /** XChaCha20-Poly1305 takes a 24-byte nonce: sixteen zero bytes, then the frame's counter. */
 const NONCE_LEN = 24
+/** The authentication tag the cipher adds to what it encrypts. */
+const TAG_LEN = 16
 
 const encoder = new TextEncoder()
 const DEVICE_TO_HOST = encoder.encode('soromi relay v1 device to host')
@@ -77,20 +79,23 @@ function readCounter(bytes: Uint8Array, offset: number): number | null {
   return high * 0x1_0000_0000 + view.getUint32(offset + 4)
 }
 
-function nonce(counter: number): Uint8Array {
-  const bytes = new Uint8Array(NONCE_LEN)
-  writeCounter(bytes, NONCE_LEN - 8, counter)
+// One nonce's worth of bytes, written over for each frame: a cipher is made, used and dropped
+// within the one call, so nothing holds the last frame's when the next is written.
+const nonceBytes = new Uint8Array(NONCE_LEN)
 
-  return bytes
+function nonce(counter: number): Uint8Array {
+  writeCounter(nonceBytes, NONCE_LEN - 8, counter)
+
+  return nonceBytes
 }
 
 /** Encrypts a payload into the data frame numbered `counter`. */
 export function sealFrame(key: Uint8Array, counter: number, payload: Uint8Array): Uint8Array {
-  const ciphertext = xchacha20poly1305(key, nonce(counter)).encrypt(payload)
-  const frame = new Uint8Array(9 + ciphertext.length)
+  // Encrypted straight into its place in the frame, behind the kind and the counter.
+  const frame = new Uint8Array(9 + payload.length + TAG_LEN)
   frame[0] = DATA
   writeCounter(frame, 1, counter)
-  frame.set(ciphertext, 9)
+  xchacha20poly1305(key, nonce(counter)).encrypt(payload, frame.subarray(9))
 
   return frame
 }

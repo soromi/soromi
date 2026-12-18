@@ -13,19 +13,28 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 /// Watches the directories the file tree currently shows and announces when one changes, so the
 /// viewport re-lists just that folder. Watches are non-recursive and only cover directories a
 /// viewport has listed (root + expanded folders), never whole trees, so a deep `node_modules`
-/// costs nothing until it is opened. Best-effort: if the OS watcher cannot start, listings simply
-/// stay on-demand (the prior behavior).
+/// costs nothing until it is opened. A directory is watched for as long as a viewport that listed
+/// it is connected, and let go when the last one leaves. Best-effort: if the OS watcher cannot
+/// start, listings simply stay on-demand (the prior behavior).
 pub struct DirectoryWatcher {
     debouncer: Mutex<Option<Debouncer<RecommendedWatcher>>>,
-    /// Absolute watched directory -> the (workspace, relative path) whose listing it backs.
-    watched: Arc<Mutex<HashMap<PathBuf, (String, String)>>>,
+    /// Absolute watched directory -> the listing it backs and who is looking at it.
+    watched: Arc<Mutex<HashMap<PathBuf, Watched>>>,
+}
+
+/// One watched directory.
+struct Watched {
+    workspace: String,
+    /// The path of the listing, relative to the workspace.
+    path: String,
+    /// The viewports that listed it.
+    viewers: HashSet<u64>,
 }
 
 impl DirectoryWatcher {
     /// Builds a watcher that sends `(workspace, path)` on `changes` whenever a watched dir changes.
     pub fn new(changes: broadcast::Sender<(String, String)>) -> Self {
-        let watched: Arc<Mutex<HashMap<PathBuf, (String, String)>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let watched: Arc<Mutex<HashMap<PathBuf, Watched>>> = Arc::new(Mutex::new(HashMap::new()));
         let lookup = watched.clone();
         let debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| {
             let Ok(events) = result else {
@@ -45,10 +54,10 @@ impl DirectoryWatcher {
                         .filter(|parent| map.contains_key(*parent))
                         .map(Path::to_path_buf)
                 };
-                if let Some((workspace, path)) = dir.and_then(|dir| map.get(&dir))
-                    && fired.insert((workspace.clone(), path.clone()))
+                if let Some(watched) = dir.and_then(|dir| map.get(&dir))
+                    && fired.insert((watched.workspace.clone(), watched.path.clone()))
                 {
-                    let _ = changes.send((workspace.clone(), path.clone()));
+                    let _ = changes.send((watched.workspace.clone(), watched.path.clone()));
                 }
             }
         })
@@ -59,18 +68,48 @@ impl DirectoryWatcher {
         }
     }
 
-    /// Starts watching `dir` (the directory backing `workspace`'s `path` listing) if new.
-    pub fn watch(&self, workspace: &str, path: &str, dir: &Path) {
+    /// Watches `dir` (the directory backing `workspace`'s `path` listing) for `viewer`, starting
+    /// the watch if nobody had it yet.
+    pub fn watch(&self, viewer: u64, workspace: &str, path: &str, dir: &Path) {
         let dir = dir.to_path_buf();
         {
             let mut map = self.watched.lock().unwrap();
-            if map.contains_key(&dir) {
+            if let Some(watched) = map.get_mut(&dir) {
+                watched.viewers.insert(viewer);
                 return;
             }
-            map.insert(dir.clone(), (workspace.to_string(), path.to_string()));
+            map.insert(
+                dir.clone(),
+                Watched {
+                    workspace: workspace.to_string(),
+                    path: path.to_string(),
+                    viewers: HashSet::from([viewer]),
+                },
+            );
         }
         if let Some(debouncer) = self.debouncer.lock().unwrap().as_mut() {
             let _ = debouncer.watcher().watch(&dir, RecursiveMode::NonRecursive);
+        }
+    }
+
+    /// A viewport left: stops watching the directories only it was looking at.
+    pub fn release_viewer(&self, viewer: u64) {
+        let mut removed = Vec::new();
+        {
+            let mut map = self.watched.lock().unwrap();
+            map.retain(|dir, watched| {
+                watched.viewers.remove(&viewer);
+                let keep = !watched.viewers.is_empty();
+                if !keep {
+                    removed.push(dir.clone());
+                }
+                keep
+            });
+        }
+        if let Some(debouncer) = self.debouncer.lock().unwrap().as_mut() {
+            for dir in removed {
+                let _ = debouncer.watcher().unwatch(&dir);
+            }
         }
     }
 
@@ -79,8 +118,8 @@ impl DirectoryWatcher {
         let mut removed = Vec::new();
         {
             let mut map = self.watched.lock().unwrap();
-            map.retain(|dir, (ws, _)| {
-                let keep = ws != workspace;
+            map.retain(|dir, watched| {
+                let keep = watched.workspace != workspace;
                 if !keep {
                     removed.push(dir.clone());
                 }

@@ -13,6 +13,9 @@ import { SESSIONS } from '../constants/sessions'
 //Helpers
 import { getTally } from '../helpers'
 
+//State
+import { useSeenSessions } from '@/states/seen/seen.state.hook'
+
 //Type
 import type { TallyProps } from '../types'
 
@@ -23,7 +26,8 @@ import type { TallyProps } from '../types'
 export const WorkspaceTally = (props: TallyProps) => {
   const styles = useThemedStyles(makeStyles)
   const sessions = props.sessions
-  const tally = useMemo(() => getTally(sessions), [sessions])
+  const seen = useSeenSessions()
+  const tally = useMemo(() => getTally(sessions, seen), [sessions, seen])
 
   if (tally.running === 0 && tally.review === 0) {
     if (props.quiet) return null

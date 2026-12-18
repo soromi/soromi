@@ -37,6 +37,24 @@ describe('buildRows', () => {
     expect(second.kind === 'tool' && second.tool.result).toBeUndefined()
   })
 
+  it('hands back the same rows for the events it has already seen', () => {
+    const events = [says('first'), tool('a'), tool('b'), tool('c'), tool('d'), says('then')]
+    const before = buildRows(events)
+    const after = buildRows([...events, result('a'), tool('e'), result('e'), says('last')])
+
+    // What did not change is the same object, so a memoized row does not draw again.
+    expect(after[0]).toBe(before[0])
+    expect(after[2]).toBe(before[2])
+    // The group took a result: it is new, and so is the one tool it changed, but not the others.
+    expect(after[1]).not.toBe(before[1])
+    const [was, is] = [before[1], after[1]]
+    if (was.kind !== 'tool-group' || is.kind !== 'tool-group') throw new Error('not a group')
+    expect(is.tools[0]).not.toBe(was.tools[0])
+    expect(is.tools.slice(1)).toEqual(was.tools.slice(1))
+    expect(is.tools[1]).toBe(was.tools[1])
+    expect(buildRows(events)[1]).not.toBe(after[1])
+  })
+
   it('folds a long run of calls into one group', () => {
     const rows = buildRows([tool('a'), result('a'), tool('b'), tool('c', 'skill'), says('done')])
 

@@ -100,6 +100,8 @@ export type SettingsConfig = {
     /** Once saved. */
     saved: string
   }
+  /** The rows that lead to what the computer's accounts are. */
+  accounts: { accounts: string; integrations: string }
   unpair: {
     action: string
     /** Under the button: what it does and does not do. */

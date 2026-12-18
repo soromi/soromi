@@ -34,8 +34,10 @@ export const backgroundFor = (appearance: Appearance): string => BACKGROUND[appe
 
 /** Keeps an appearance for the next launch, and gives the native parts and `window` its colors. */
 export function applyAppearance(appearance: Appearance, window: BrowserWindow | null): void {
-  nativeTheme.themeSource = appearance
   window?.setBackgroundColor(BACKGROUND[appearance])
+  // The page says its appearance on every launch; mostly it is the one already kept.
+  if (nativeTheme.themeSource === appearance && loadAppearance() === appearance) return
+  nativeTheme.themeSource = appearance
   try {
     fs.writeFileSync(appearancePath(), JSON.stringify({ theme: appearance }))
   } catch {

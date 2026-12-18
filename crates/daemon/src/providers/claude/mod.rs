@@ -15,7 +15,9 @@ mod commands;
 mod conversations;
 mod elicitation;
 mod hooks;
+mod mcp;
 mod models;
+mod saved_model;
 mod status;
 mod tasks;
 mod transcript;
@@ -31,6 +33,19 @@ impl Provider for Claude {
 
     fn config_env_var(&self) -> &'static str {
         "CLAUDE_CONFIG_DIR"
+    }
+
+    // `~/.claude.json`, beside its config dir rather than in it.
+    fn default_credential_dir(&self) -> &'static str {
+        ""
+    }
+
+    fn mcp(&self) -> Option<&'static dyn crate::integrations::McpConfig> {
+        Some(&mcp::ClaudeMcp)
+    }
+
+    fn saved_model(&self) -> Option<&'static dyn super::SavedModel> {
+        Some(&saved_model::ClaudeSavedModel)
     }
 
     fn default_config_dir(&self) -> &'static str {
@@ -225,7 +240,9 @@ impl Provider for Claude {
             listed_by: None,
             refreshed_at: None,
             models: vec![
-                // `None` = no explicit model; the daemon launches Opus 5.5 (see `model_commands`).
+                // `None` = no explicit model: the CLI starts with the account's own default (`model`
+                // in its settings.json), else with its built-in one, Opus 5.5 at 1M context. The
+                // description says the built-in one; the app names the account's when it has one.
                 //
                 // `fable`, `sonnet` and `haiku` are the CLI's own aliases: each runs the newest
                 // model of its family that the installed CLI knows, so the version named in the
@@ -290,14 +307,18 @@ impl Provider for Claude {
         })
     }
 
-    fn model_commands(&self, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
-        // Claude changes model/effort live by sending these as ordinary user messages. With no model
-        // chosen (the GUI's "Default" option), launch the current default — Opus 5.5 at 1M context.
-        let mut commands = vec![format!("/model {}", model.unwrap_or("claude-opus-5-5[1m]"))];
+    fn model_controls(&self, model: Option<&str>, effort: Option<&str>) -> Vec<Value> {
+        // Not `/model` and `/effort`: Claude saves those as the account's defaults for new
+        // sessions. `set_model` changes this session's model (none: back to the account's default)
+        // and `apply_flag_settings` its effort, in the session's own settings layer.
+        let mut controls = vec![serde_json::json!({ "subtype": "set_model", "model": model })];
         if let Some(effort) = effort {
-            commands.push(format!("/effort {effort}"));
+            controls.push(serde_json::json!({
+                "subtype": "apply_flag_settings",
+                "settings": { "effortLevel": effort },
+            }));
         }
-        commands
+        controls
     }
 
     fn permission_flag(&self, mode: PermissionMode) -> Option<String> {
@@ -311,6 +332,31 @@ impl Provider for Claude {
 
     fn parse_chat_frame(&self, line: &str) -> super::ChatFrame {
         chat::parse_chat_frame(self, line)
+    }
+
+    fn read_chat_line(&self, line: &str) -> super::ChatLine {
+        match serde_json::from_str::<Value>(line) {
+            Ok(value) => super::ChatLine {
+                context: chat::context_tokens_of(&value),
+                tasks: tasks::signals_of(&value),
+                frame: chat::frame_of(self, &value),
+            },
+            Err(_) => super::ChatLine {
+                context: None,
+                tasks: Vec::new(),
+                frame: super::ChatFrame::Ignore,
+            },
+        }
+    }
+
+    fn read_transcript_line(&self, line: &str) -> (Vec<ChatEvent>, Vec<super::TaskSignal>) {
+        match serde_json::from_str::<Value>(line) {
+            Ok(value) => (
+                transcript::parse_value(&value, false),
+                tasks::signals_of(&value),
+            ),
+            Err(_) => Default::default(),
+        }
     }
 
     fn attachment_block(&self, file: &ChatFile) -> Option<Value> {
@@ -345,6 +391,28 @@ fn project_dir(config_dir: &Path, cwd: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_a_chat_s_model_leaves_the_account_s_default_alone() {
+        // `/model` and `/effort` would be saved as the account's defaults; control requests aren't.
+        let controls = Claude.model_controls(Some("fable"), Some("max"));
+        assert_eq!(
+            controls,
+            [
+                serde_json::json!({ "subtype": "set_model", "model": "fable" }),
+                serde_json::json!({
+                    "subtype": "apply_flag_settings",
+                    "settings": { "effortLevel": "max" },
+                }),
+            ]
+        );
+        // "Default" goes back to whatever the account starts with.
+        assert_eq!(
+            Claude.model_controls(None, None),
+            [serde_json::json!({ "subtype": "set_model", "model": null })]
+        );
+    }
+
     use tempfile::tempdir;
 
     #[test]

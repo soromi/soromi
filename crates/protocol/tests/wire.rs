@@ -7,10 +7,12 @@ use serde_json::{Value, json};
 use soromi_protocol::{
     AccountProfile, AgentAccount, BrowserAction, BrowserInput, ChatCursor, ChatEvent, ChatFile,
     CheckState, ClientMessage, DeviceRoute, DeviceSummary, DirEntry, EntryKind, HostInfo,
-    IncompatibleAction, KeepAwakeMode, Launcher, LocalPort, MergeState, PastConversation,
-    PermissionMode, PointerAction, ProviderConfig, PullRequestSummary, QueuedTurn, RemoteConfig,
-    RemoteDefaults, ReviewDecision, ServerMessage, SessionMode, SessionSummary, ShellSummary,
-    SignInStep, SlashCommand, Status, SubAgent, WorkspaceSummary,
+    IncompatibleAction, Integration, IntegrationArgEdit, IntegrationEdit, IntegrationSpec,
+    IntegrationStatus, IntegrationTransport, IntegrationValueEdit, KeepAwakeMode, Launcher,
+    LocalPort, LoginUsage, MergeState, PastConversation, PermissionMode, PointerAction,
+    ProviderConfig, PullRequestSummary, QueuedTurn, RemoteConfig, RemoteDefaults, ReviewDecision,
+    SavedModel, ServerMessage, SessionMode, SessionSummary, ShellSummary, ShownValue, SignInStep,
+    SlashCommand, Status, SubAgent, WorkspaceSummary,
 };
 
 fn assert_client(msg: ClientMessage, expected: Value) {
@@ -437,6 +439,88 @@ fn client_close_session() {
 }
 
 #[test]
+fn client_edits_a_queued_message() {
+    assert_client(
+        ClientMessage::ChatEditQueued {
+            session: "s1".into(),
+            id: "q1".into(),
+            text: "run the tests too".into(),
+        },
+        json!({ "type": "chat-edit-queued", "session": "s1", "id": "q1", "text": "run the tests too" }),
+    );
+    assert_client(
+        ClientMessage::ChatQueuedText {
+            session: "s1".into(),
+            id: "q1".into(),
+        },
+        json!({ "type": "chat-queued-text", "session": "s1", "id": "q1" }),
+    );
+    assert_server(
+        ServerMessage::QueuedText {
+            session: "s1".into(),
+            id: "q1".into(),
+            text: "all of it".into(),
+        },
+        json!({ "type": "queued-text", "session": "s1", "id": "q1", "text": "all of it" }),
+    );
+}
+
+#[test]
+fn client_saved_models() {
+    assert_client(
+        ClientMessage::ListSavedModels {
+            logins: vec![AgentAccount {
+                id: "work".into(),
+                agent: "claude".into(),
+            }],
+        },
+        json!({ "type": "list-saved-models", "logins": [{ "id": "work", "agent": "claude" }] }),
+    );
+    assert_client(
+        ClientMessage::SetSavedModel {
+            agent: "claude".into(),
+            account: "work".into(),
+            model: Some("fable".into()),
+        },
+        json!({ "type": "set-saved-model", "agent": "claude", "account": "work", "model": "fable" }),
+    );
+    assert_client(
+        ClientMessage::SetSavedModel {
+            agent: "claude".into(),
+            account: "work".into(),
+            model: None,
+        },
+        json!({ "type": "set-saved-model", "agent": "claude", "account": "work" }),
+    );
+    assert_server(
+        ServerMessage::SavedModels {
+            models: vec![SavedModel {
+                agent: "claude".into(),
+                account: "work".into(),
+                model: Some("claude-opus-4-8[1m]".into()),
+                file: "~/.claude-work/settings.json".into(),
+                error: None,
+            }],
+        },
+        json!({ "type": "saved-models", "models": [{
+            "agent": "claude", "account": "work", "model": "claude-opus-4-8[1m]",
+            "file": "~/.claude-work/settings.json",
+        }] }),
+    );
+}
+
+#[test]
+fn client_pin_session() {
+    assert_client(
+        ClientMessage::PinSession {
+            session: "s1".into(),
+            pinned: true,
+        },
+        json!({ "type": "pin-session", "session": "s1", "pinned": true }),
+    );
+}
+
+#[test]
 fn client_rename_session() {
     assert_client(
         ClientMessage::RenameSession {
@@ -494,6 +578,7 @@ fn server_session_opened() {
                 queued: Vec::new(),
                 queue_paused: false,
                 updated: None,
+                pinned: None,
             },
         },
         json!({
@@ -528,6 +613,8 @@ fn client_create_space_omits_absent_folders() {
             agent: "claude".into(),
             account: "personal".into(),
             folders: None,
+            accounts: None,
+            color: None,
         },
         json!({
             "type": "create-space",
@@ -544,6 +631,8 @@ fn client_create_space_omits_absent_folders() {
             agent: "claude".into(),
             account: "personal".into(),
             folders: Some(vec!["api".into(), "web".into()]),
+            accounts: None,
+            color: None,
         },
         json!({
             "type": "create-space",
@@ -679,10 +768,12 @@ fn server_workspace_list_and_summary() {
                     queued: vec![QueuedTurn {
                         id: "q1".into(),
                         text: "then run the tests".into(),
+                        cut: false,
                         files: 1,
                     }],
                     queue_paused: true,
                     updated: Some(1_700_000_100),
+                    pinned: None,
                 }],
                 shells: vec![ShellSummary {
                     id: "shell:1".into(),
@@ -1330,4 +1421,289 @@ fn a_conversation_is_handed_over_moving_or_staying() {
             keep: false,
         },
     );
+}
+
+#[test]
+fn integrations_travel_in_one_shape_for_every_agent() {
+    let mut headers = std::collections::BTreeMap::new();
+    headers.insert("Authorization".to_string(), "Bearer t0k".to_string());
+    assert_client(
+        ClientMessage::AddIntegration {
+            agent: "claude".into(),
+            account: "bookr".into(),
+            name: "linear".into(),
+            spec: IntegrationSpec {
+                transport: IntegrationTransport::Http,
+                url: Some("https://mcp.linear.app/mcp".into()),
+                headers,
+                ..Default::default()
+            },
+            request: "q0".into(),
+        },
+        json!({
+            "type": "add-integration", "request": "q0", "agent": "claude", "account": "bookr", "name": "linear",
+            "spec": {
+                "transport": "http", "url": "https://mcp.linear.app/mcp",
+                "headers": { "Authorization": "Bearer t0k" }
+            }
+        }),
+    );
+    // A local command, and `fresh` left out on a listing.
+    assert_eq!(
+        serde_json::from_value::<ClientMessage>(json!({
+            "type": "list-integrations", "agent": "codex", "account": "personal"
+        }))
+        .unwrap(),
+        ClientMessage::ListIntegrations {
+            agent: "codex".into(),
+            account: "personal".into(),
+            fresh: false,
+        },
+    );
+    let spec: IntegrationSpec = serde_json::from_value(json!({
+        "transport": "stdio", "command": "npx", "args": ["-y", "@playwright/mcp@latest"]
+    }))
+    .unwrap();
+    assert_eq!(spec.command.as_deref(), Some("npx"));
+    assert_eq!(spec.args, vec!["-y", "@playwright/mcp@latest"]);
+    assert!(spec.env.is_empty());
+
+    assert_server(
+        ServerMessage::Integrations {
+            agent: "claude".into(),
+            account: "bookr".into(),
+            path: "~/.claude-bookr/.claude.json".into(),
+            items: vec![Integration {
+                id: "account:linear".into(),
+                name: "linear".into(),
+                source: "~/.claude-bookr/.claude.json".into(),
+                enabled: true,
+                status: IntegrationStatus::NeedsLogin,
+                url: Some(ShownValue {
+                    value: "https://mcp.linear.app/mcp".into(),
+                    hidden: false,
+                }),
+                headers: vec!["Authorization".into()],
+                revision: "r1".into(),
+                ..Default::default()
+            }],
+            shared_with: Vec::new(),
+            note: None,
+            error: None,
+        },
+        json!({
+            "type": "integrations", "agent": "claude", "account": "bookr",
+            "path": "~/.claude-bookr/.claude.json",
+            "items": [{
+                "id": "account:linear", "name": "linear", "scope": "account",
+                "source": "~/.claude-bookr/.claude.json", "transport": "http", "enabled": true,
+                "status": "needs_login",
+                "url": { "value": "https://mcp.linear.app/mcp", "hidden": false },
+                "args": [], "headers": ["Authorization"], "env": [], "extras": [], "offIn": [],
+                "revision": "r1"
+            }]
+        }),
+    );
+    assert_client(
+        ClientMessage::EditIntegration {
+            agent: "claude".into(),
+            account: "bookr".into(),
+            name: "pg".into(),
+            revision: "r1".into(),
+            edit: IntegrationEdit {
+                args: Some(vec![
+                    IntegrationArgEdit {
+                        keep: Some(0),
+                        value: None,
+                    },
+                    IntegrationArgEdit {
+                        keep: None,
+                        value: Some("--x".into()),
+                    },
+                ]),
+                env: Some(vec![IntegrationValueEdit {
+                    name: "TOKEN".into(),
+                    value: None,
+                }]),
+                ..Default::default()
+            },
+            request: "q1".into(),
+        },
+        json!({
+            "type": "edit-integration", "agent": "claude", "account": "bookr", "name": "pg",
+            "revision": "r1", "request": "q1",
+            "edit": { "args": [{ "keep": 0 }, { "value": "--x" }], "env": [{ "name": "TOKEN" }] }
+        }),
+    );
+    assert_server(
+        ServerMessage::IntegrationChanged {
+            request: "q1".into(),
+            error: None,
+        },
+        json!({ "type": "integration-changed", "request": "q1" }),
+    );
+    assert_server(
+        ServerMessage::IntegrationLogin {
+            agent: "codex".into(),
+            account: "personal".into(),
+            name: "linear".into(),
+            url: Some("https://mcp.linear.app/authorize?x=1".into()),
+            error: None,
+        },
+        json!({
+            "type": "integration-login", "agent": "codex", "account": "personal",
+            "name": "linear", "url": "https://mcp.linear.app/authorize?x=1"
+        }),
+    );
+}
+
+#[test]
+fn a_finished_sign_in_says_so_with_neither_a_page_nor_a_failure() {
+    assert_server(
+        ServerMessage::IntegrationLogin {
+            agent: "claude".into(),
+            account: "bookr".into(),
+            name: "linear".into(),
+            url: None,
+            error: None,
+        },
+        json!({ "type": "integration-login", "agent": "claude", "account": "bookr", "name": "linear" }),
+    );
+}
+
+#[test]
+fn a_workspace_is_made_with_several_agents_and_a_color() {
+    assert_client(
+        ClientMessage::CreateSpace {
+            name: "bookr".into(),
+            root: "/w".into(),
+            agent: "claude".into(),
+            account: "bookr".into(),
+            folders: None,
+            accounts: Some(vec![
+                AgentAccount {
+                    id: "bookr".into(),
+                    agent: "claude".into(),
+                },
+                AgentAccount {
+                    id: "personal".into(),
+                    agent: "codex".into(),
+                },
+            ]),
+            color: Some("#6b93d6".into()),
+        },
+        json!({
+            "type": "create-space", "name": "bookr", "root": "/w", "agent": "claude",
+            "account": "bookr", "color": "#6b93d6",
+            "accounts": [
+                { "id": "bookr", "agent": "claude" }, { "id": "personal", "agent": "codex" }
+            ]
+        }),
+    );
+}
+
+#[test]
+fn usage_is_asked_and_told_by_login() {
+    assert_eq!(
+        serde_json::from_value::<ClientMessage>(json!({ "type": "request-login-usage" })).unwrap(),
+        ClientMessage::RequestLoginUsage {
+            logins: Vec::new(),
+            force: false
+        },
+    );
+    assert_server(
+        ServerMessage::LoginUsage {
+            logins: vec![LoginUsage {
+                account: "bookr".into(),
+                agent: "codex".into(),
+                signed_in: false,
+                usage: None,
+            }],
+            all: true,
+        },
+        json!({
+            "type": "login-usage", "all": true,
+            "logins": [{ "account": "bookr", "agent": "codex", "signedIn": false }]
+        }),
+    );
+}
+
+#[test]
+fn one_integration_can_be_copied_by_name() {
+    assert_client(
+        ClientMessage::CopyIntegrations {
+            agent: "codex".into(),
+            account: "work".into(),
+            from_agent: "claude".into(),
+            from_account: "bookr".into(),
+            names: Some(vec!["tablepro".into()]),
+            request: Some("q1".into()),
+        },
+        json!({
+            "type": "copy-integrations", "agent": "codex", "account": "work",
+            "fromAgent": "claude", "fromAccount": "bookr", "names": ["tablepro"], "request": "q1"
+        }),
+    );
+}
+
+#[test]
+fn requirements_are_asked_for_and_told_as_the_app_reads_them() {
+    let asked: ClientMessage =
+        serde_json::from_str(r#"{"type":"install-requirement","id":"revyl","way":"brew"}"#)
+            .unwrap();
+    assert!(matches!(
+        asked,
+        ClientMessage::InstallRequirement { id, way } if id == "revyl" && way == "brew"
+    ));
+    for (text, ok) in [
+        (
+            r#"{"type":"check-requirements","ids":["revyl","node"]}"#,
+            true,
+        ),
+        (r#"{"type":"sign-in-requirement","id":"revyl"}"#, true),
+        (r#"{"type":"cancel-requirement","id":"revyl"}"#, true),
+        // A command of the app's own is no way to install anything.
+        (
+            r#"{"type":"install-requirement","id":"revyl","command":"rm"}"#,
+            false,
+        ),
+    ] {
+        assert_eq!(
+            serde_json::from_str::<ClientMessage>(text).is_ok(),
+            ok,
+            "{text}"
+        );
+    }
+
+    let step = soromi_protocol::RequirementStep::Page {
+        url: "https://example.com".into(),
+        code: Some("AB".into()),
+    };
+    let told = ServerMessage::RequirementStep {
+        id: "revyl".into(),
+        step,
+    };
+    assert_eq!(
+        serde_json::to_value(&told).unwrap(),
+        serde_json::json!({
+            "type": "requirement-step",
+            "id": "revyl",
+            "step": { "state": "page", "url": "https://example.com", "code": "AB" },
+        })
+    );
+    let item = soromi_protocol::Requirement {
+        id: "revyl".into(),
+        signs_in: true,
+        signed_in: Some(false),
+        step: Some(soromi_protocol::RequirementStep::Running {
+            action: soromi_protocol::RequirementAction::SignIn,
+            line: None,
+        }),
+        ..Default::default()
+    };
+    let told = serde_json::to_value(ServerMessage::Requirements { items: vec![item] }).unwrap();
+    assert_eq!(told["items"][0]["signsIn"], true);
+    assert_eq!(told["items"][0]["signedIn"], false);
+    assert_eq!(told["items"][0]["step"]["action"], "sign-in");
+    assert!(told["items"][0].get("command").is_none());
 }

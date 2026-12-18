@@ -4,18 +4,29 @@ import { Animated, Easing, View } from 'react-native'
 //Config
 import { useThemedStyles } from '@/config/theme'
 
+//Hooks
+import { useReducedMotion } from '@/hooks/use-reduced-motion'
+
 //Constants
 import { WORKING_MARK } from './constants'
+
+//Helpers
+import { getPixelSteps } from './helpers'
 
 //Styles
 import { makeStyles } from './styles'
 
-/** The mark beside "the agent is working": three bars that light up in turn, for as long as it shows. */
+/**
+ * The mark beside "the agent is working", the desktop's: nine pixels with a spark running around
+ * the outer ring, for as long as it shows. The middle one just sits there, dimly.
+ */
 export const WorkingMark = () => {
   const styles = useThemedStyles(makeStyles)
+  const still = useReducedMotion()
   const progress = useRef(new Animated.Value(0)).current
 
   useEffect(() => {
+    if (still) return
     const loop = Animated.loop(
       Animated.timing(progress, {
         toValue: 1,
@@ -27,27 +38,25 @@ export const WorkingMark = () => {
     loop.start()
 
     return () => loop.stop()
-  }, [progress])
+  }, [progress, still])
 
-  const bars = useMemo(
+  const pixels = useMemo(
     () =>
-      WORKING_MARK.bars.map((bar) => ({
-        id: bar.id,
-        style: {
-          width: bar.width,
-          opacity: progress.interpolate({
-            inputRange: bar.inputRange,
-            outputRange: bar.outputRange,
-          }),
-        },
-      })),
-    [progress],
+      WORKING_MARK.phases.map((phase) => {
+        if (phase === null) return { id: 'middle', style: { opacity: WORKING_MARK.middle } }
+        const opacity = still
+          ? WORKING_MARK.still
+          : progress.interpolate(getPixelSteps(phase, WORKING_MARK.levels))
+
+        return { id: String(phase), style: { opacity } }
+      }),
+    [progress, still],
   )
 
   return (
     <View style={styles.mark}>
-      {bars.map((bar) => (
-        <Animated.View key={bar.id} style={[styles.bar, bar.style]} />
+      {pixels.map((pixel) => (
+        <Animated.View key={pixel.id} style={[styles.pixel, pixel.style]} />
       ))}
     </View>
   )

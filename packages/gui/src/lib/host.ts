@@ -11,6 +11,9 @@ type ElectronHost = {
   pickFolder: (title: string) => Promise<string | null>
   openExternal: (url: string) => void
   revealInFinder: (path: string) => void
+  /** Absent from a shell older than this window, as the next is. */
+  pathForFile?: (file: File) => string
+  appIcon?: (path: string) => Promise<string | null>
   focusWindow: () => Promise<void>
   setAppearance: (appearance: 'dark' | 'light') => void
   onNotificationClick: (handler: (workspace: string | null, session: string | null) => void) => void
@@ -65,6 +68,31 @@ export function quit() {
 /** Shows a path in the OS file manager (Finder). Desktop only. */
 export function revealInFinder(path: string) {
   if (electron) electron.revealInFinder(path)
+}
+
+/** The folders in a drop, by their paths; files in it are passed over. Desktop only: a browser
+ * tells no paths. */
+export function droppedFolders(data: DataTransfer): string[] {
+  return [...data.items].flatMap((item) => {
+    const file = item.webkitGetAsEntry()?.isDirectory ? item.getAsFile() : null
+    const path = file && electron?.pathForFile?.(file)
+    return path ? [path] : []
+  })
+}
+
+/** Whether a drop of folders can be told where they are. */
+export const takesDrops = electron?.pathForFile !== undefined
+
+const appIcons = new Map<string, Promise<string | null>>()
+
+/** The icon of an app on this computer, by its path, as a picture's address; `null` when there is
+ * none to be had. Desktop only. */
+export function appIcon(path: string): Promise<string | null> {
+  const known = appIcons.get(path)
+  if (known) return known
+  const asked = electron?.appIcon?.(path).catch(() => null) ?? Promise.resolve(null)
+  appIcons.set(path, asked)
+  return asked
 }
 
 /** Copies text to the clipboard. */

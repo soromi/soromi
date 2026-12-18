@@ -14,6 +14,7 @@ import { AgentLine } from './agent-line'
 import { CHAT } from '../constants/chat'
 
 //Helpers
+import { animateFold } from '@/hooks/fold'
 import { getAgentsLabel } from '../helpers'
 
 //Hooks
@@ -38,7 +39,10 @@ export const Agents = (props: AgentsProps) => {
   const count = agents?.length ?? 0
   const now = useNow(count > 0)
 
-  const handleToggle = useCallback(() => setOpen((value) => !value), [])
+  const handleToggle = useCallback(() => {
+    animateFold()
+    setOpen((value) => !value)
+  }, [])
 
   const handleStop = useCallback(
     () => LinkService.send({ type: 'chat-interrupt', session }),

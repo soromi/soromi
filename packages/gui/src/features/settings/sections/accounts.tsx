@@ -1,380 +1,254 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 //Packages
 import {
-  accountFolder,
-  accountNameProblem,
+  type AccountView,
+  INTEGRATION_AGENTS,
+  SETUP_AGENTS,
+  accountIntegrationsLine,
+  accountViews,
+  agentLabel,
   isSigningIn,
+  loginFolder,
   loginKey,
   useClientStore,
   useTransport,
+  withLogin,
 } from '@soromi/client'
-import {
-  Button,
-  ConfirmDialog,
-  Dialog,
-  DialogContent,
-  Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  cn,
-} from '@soromi/ui'
-
-//Constants
-import { PROVIDERS } from '@/config/providers'
+import { ProviderIcon, cn } from '@soromi/ui'
 
 //Icons
-import PencilSvg from '@/assets/icons/pencil.svg?react'
 import PlusSvg from '@/assets/icons/plus.svg?react'
-import TrashSvg from '@/assets/icons/trash.svg?react'
 
 //Components
-import { SETTINGS_ICON, SETTINGS_PRIMARY, SettingsGroup, SettingsPage } from '../layout'
+import { AccountDetails } from '../account-details'
+import { AddLoginDialog, type AddLoginTo } from '../add-login-dialog'
+import {
+  AccountTile,
+  Chevron,
+  SETTINGS_PRIMARY,
+  SettingsGroup,
+  SettingsPage,
+  WarnDot,
+} from '../layout'
 import { SignInDialog, type SignInTarget } from '../sign-in-dialog'
+import { useIntegrationLists } from '../use-integrations'
 
 //Types
-import type { AccountProfile } from '@soromi/protocol'
+import type { SettingsTarget } from '@/stores/app-store'
 
-interface ProviderRow {
-  provider: string
-  configDir: string
-}
-
-const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
-
-/** Account profiles: the connected per-provider logins, with an "add account" form. */
-export function AccountsSection() {
+/**
+ * Settings › Accounts: every account, with the agents it is signed in to and what of it wants the
+ * person; opened, its logins and integrations. The default account, the computer user's own logins,
+ * leads.
+ */
+export function AccountsSection({
+  at,
+  onGo,
+}: {
+  at: SettingsTarget
+  onGo: (target: SettingsTarget) => void
+}) {
   const transport = useTransport()
-  const { accounts, providerStatus, signIns } = useClientStore(
-    useShallow((s) => ({
-      accounts: s.accounts,
-      providerStatus: s.providerStatus,
-      signIns: s.signIns,
-    })),
+  const { profiles, lists } = useIntegrationLists()
+  const { providerStatus, signIns } = useClientStore(
+    useShallow((s) => ({ providerStatus: s.providerStatus, signIns: s.signIns })),
+  )
+  const [adding, setAdding] = useState<AddLoginTo | null>(
+    at.addAccount ? { to: 'new', agent: at.addAccount } : null,
   )
   const [signingIn, setSigningIn] = useState<SignInTarget | null>(null)
-  const [name, setName] = useState('')
-  const [rows, setRows] = useState<ProviderRow[]>([{ provider: 'claude', configDir: '' }])
-  const [formOpen, setFormOpen] = useState(false)
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
-  // The original name of the account being edited (null = the form is adding a new account). On save
-  // we upsert by name; a rename also removes the old profile.
-  const [editing, setEditing] = useState<string | null>(null)
+  // A login just added: signed in to, unless its folder turns out to be already.
+  const [added, setAdded] = useState<SignInTarget | null>(null)
 
-  // Prepare each account's view data once, so the JSX map below only renders (no per-item logic).
-  const accountRows = useMemo(
-    () =>
-      accounts.map((account) => ({
-        name: account.name,
-        initial: account.name.charAt(0).toUpperCase(),
-        providers: Object.entries(account.providers).map(([provider, config]) => {
-          const dir = config?.configDir ?? ''
-          return {
-            provider,
-            label: capitalize(provider),
-            dir,
-            connected: providerStatus[loginKey(provider, dir)],
-            signingIn: isSigningIn(signIns[loginKey(provider, dir)]),
-          }
-        }),
-      })),
-    [accounts, providerStatus, signIns],
+  const accounts = accountViews(profiles, providerStatus)
+  const opened = accounts.find((account) => account.name === at.account)
+
+  // How each login stands, and the computer user's own.
+  const checks = JSON.stringify([
+    ...SETUP_AGENTS.map((agent) => [agent, '']),
+    ...profiles.flatMap((profile) =>
+      Object.entries(profile.providers).map(([agent, config]) => [agent, config?.configDir ?? '']),
+    ),
+  ])
+  useEffect(() => {
+    for (const [provider, configDir] of JSON.parse(checks) as [string, string][]) {
+      transport.send({ type: 'check-provider', provider, configDir })
+    }
+  }, [transport, checks])
+
+  // One signed in to is asked after again, so what shows is what it says itself.
+  const done = JSON.stringify(
+    Object.entries(signIns)
+      .filter(([, step]) => step?.state === 'done')
+      .map(([key]) => key.split('::')),
   )
+  useEffect(() => {
+    for (const [provider = '', configDir = ''] of JSON.parse(done) as string[][]) {
+      transport.send({ type: 'check-provider', provider, configDir })
+    }
+  }, [transport, done])
 
   // One already going (started from a phone, say) is picked up where it is, not started over.
   const signIn = (target: SignInTarget) => {
-    if (!isSigningIn(signIns[loginKey(target.provider, target.configDir)])) {
-      transport.send({
-        type: 'start-sign-in',
-        provider: target.provider,
-        configDir: target.configDir,
-      })
+    const { provider, configDir } = target
+    if (!isSigningIn(signIns[loginKey(provider, configDir)])) {
+      transport.send({ type: 'start-sign-in', provider, configDir })
     }
     setSigningIn(target)
   }
 
-  useEffect(() => {
-    transport.send({ type: 'list-accounts' })
-  }, [transport])
-
-  // Validate each existing account's providers so the list can show logged-in status.
-  useEffect(() => {
-    for (const account of accounts) {
-      for (const [provider, config] of Object.entries(account.providers)) {
-        if (config?.configDir) {
-          transport.send({ type: 'check-provider', provider, configDir: config.configDir })
-        }
-      }
+  const addLogin = (account: string, provider: string, configDir: string) => {
+    const own = adding?.to === 'own'
+    setAdding(null)
+    if (!own) {
+      transport.send({
+        type: 'save-account',
+        profile: withLogin(profiles, account, provider, configDir),
+      })
+      transport.send({ type: 'check-provider', provider, configDir })
     }
-  }, [accounts, transport])
-
-  const check = (provider: string, configDir: string) => {
-    const dir = configDir.trim()
-    if (dir) transport.send({ type: 'check-provider', provider, configDir: dir })
+    setAdded({ account, provider, configDir })
+    onGo({ section: 'accounts', account })
   }
-
-  const updateRow = (index: number, patch: Partial<ProviderRow>) =>
-    setRows((rs) => rs.map((row, i) => (i === index ? { ...row, ...patch } : row)))
-  const addRow = () => setRows((rs) => [...rs, { provider: 'codex', configDir: '' }])
-  const removeRow = (index: number) => setRows((rs) => rs.filter((_, i) => i !== index))
-  const fillIsolatedDir = (index: number) => {
-    const account = name.trim() || 'account'
-    updateRow(index, { configDir: accountFolder(account, rows[index].provider) })
-  }
-
-  const resetForm = () => {
-    setEditing(null)
-    setName('')
-    setRows([{ provider: 'claude', configDir: '' }])
-  }
-  const startNew = () => {
-    resetForm()
-    setFormOpen(true)
-  }
-  const startEdit = (account: (typeof accountRows)[number]) => {
-    setEditing(account.name)
-    setName(account.name)
-    setRows(
-      account.providers.length > 0
-        ? account.providers.map((entry) => ({ provider: entry.provider, configDir: entry.dir }))
-        : [{ provider: 'claude', configDir: '' }],
-    )
-    setFormOpen(true)
-  }
-
-  const nameProblem = name.trim() ? accountNameProblem(name.trim()) : null
-
-  const save = () => {
-    const account = name.trim()
-    if (!account || accountNameProblem(account)) return
-    const providers: AccountProfile['providers'] = {}
-    for (const row of rows) {
-      const dir = row.configDir.trim()
-      if (dir) providers[row.provider] = { configDir: dir }
-    }
-    if (Object.keys(providers).length === 0) return
-    // A rename writes to a new profile dir, so remove the old one.
-    if (editing && editing !== account) transport.send({ type: 'delete-account', name: editing })
-    transport.send({ type: 'save-account', profile: { name: account, providers } })
-    setFormOpen(false)
-    resetForm()
-  }
+  const addedStatus = added && providerStatus[loginKey(added.provider, added.configDir)]
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it is known how it stands.
+  useEffect(() => {
+    if (!added || addedStatus === undefined) return
+    setAdded(null)
+    if (!addedStatus) signIn(added)
+  }, [added, addedStatus])
 
   return (
     <>
-      <SettingsPage
-        title="Accounts"
-        description="Each account is a set of logins, one per agent, kept in a folder of its own. A workspace runs its agents under one of them."
-        action={
-          <button type="button" className={SETTINGS_PRIMARY} onClick={startNew}>
-            <PlusSvg width={14} height={14} />
-            Add account
-          </button>
-        }
-      >
-        <SettingsGroup
-          label={`${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`}
-          hint="Point an agent at a folder you already use (~/.claude), or a new one: then sign in to it from here."
+      {opened ? (
+        <AccountDetails
+          key={opened.name}
+          account={opened}
+          onBack={() => onGo({ section: 'accounts' })}
+          onGo={onGo}
+          onAddLogin={() =>
+            setAdding({
+              to: opened.own ? 'own' : 'account',
+              name: opened.name,
+              has: opened.logins.map((login) => login.agent),
+            })
+          }
+          onSignIn={(login) =>
+            signIn({ account: opened.name, provider: login.agent, configDir: login.configDir })
+          }
+        />
+      ) : (
+        <SettingsPage
+          title="Accounts"
+          description="Each account is a set of logins, one per agent, kept in a folder of its own. A workspace runs its agents under one of them."
+          action={
+            <button
+              type="button"
+              className={SETTINGS_PRIMARY}
+              onClick={() => setAdding({ to: 'new' })}
+            >
+              <PlusSvg width={13} height={13} />
+              Add account
+            </button>
+          }
         >
-          {accountRows.length === 0 && (
-            <div className="px-4 py-6 text-center text-[12.5px] text-[var(--soromi-text-faint)]">
-              No accounts yet. Add one to run agents under a login of their own.
-            </div>
-          )}
-          {accountRows.map((account) => (
-            <div key={account.name} className="group flex items-start gap-3 px-4 py-3">
-              <span className="mt-px flex h-7 w-7 flex-none items-center justify-center rounded-[8px] bg-[var(--soromi-accent-dim)] font-semibold text-[12px] text-[var(--soromi-accent)]">
-                {account.initial}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex h-7 items-center font-medium text-[13px] text-[var(--soromi-text)]">
-                  {account.name}
-                </div>
-                <div className="flex flex-col gap-1 pb-0.5">
-                  {account.providers.map((entry) => (
-                    <div key={entry.provider} className="flex min-w-0 items-center gap-2">
-                      <span
-                        title={entry.connected ? 'Signed in' : 'Not signed in'}
-                        className={cn(
-                          'h-1.5 w-1.5 flex-none rounded-full',
-                          entry.connected
-                            ? 'bg-[var(--soromi-accent)]'
-                            : 'bg-[var(--soromi-amber)]',
-                        )}
-                      />
-                      <span className="w-12 flex-none text-[12px] text-[var(--soromi-text-dim)]">
-                        {entry.label}
-                      </span>
-                      <span className="min-w-0 truncate text-[11.5px] text-[var(--soromi-text-faint)] [font-family:var(--soromi-font-mono)]">
-                        {entry.dir || '(no folder)'}
-                      </span>
-                      {!entry.connected && (
-                        <span className="flex-none text-[11.5px] text-[var(--soromi-amber-text)]">
-                          · {entry.signingIn ? 'signing in…' : 'not signed in'}
-                        </span>
-                      )}
-                      {!entry.connected && entry.dir && (
-                        <button
-                          type="button"
-                          className="flex-none cursor-pointer appearance-none rounded-[6px] border-none bg-transparent px-1.5 py-0.5 font-medium text-[11.5px] text-[var(--soromi-accent)] transition-colors hover:bg-[var(--soromi-bg-hover)]"
-                          onClick={() =>
-                            signIn({
-                              account: account.name,
-                              provider: entry.provider,
-                              configDir: entry.dir,
-                            })
-                          }
-                        >
-                          {entry.signingIn ? 'Show' : 'Sign in'}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="flex flex-none items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                <button
-                  type="button"
-                  title={`Edit ${account.name}`}
-                  className={SETTINGS_ICON}
-                  onClick={() => startEdit(account)}
-                >
-                  <PencilSvg width={14} height={14} />
-                </button>
-                <button
-                  type="button"
-                  title={`Delete ${account.name}`}
-                  className={cn(SETTINGS_ICON, 'hover:text-[var(--soromi-danger-soft)]')}
-                  onClick={() => setDeleteTarget(account.name)}
-                >
-                  <TrashSvg width={14} height={14} />
-                </button>
-              </div>
-            </div>
-          ))}
-        </SettingsGroup>
-      </SettingsPage>
-
-      <Dialog
-        open={formOpen}
-        onOpenChange={(open) => {
-          setFormOpen(open)
-          if (!open) resetForm()
-        }}
-      >
-        <DialogContent title={editing ? 'Edit account' : 'New account'} className="max-w-lg">
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="account-name">Name</Label>
-              <Input
-                id="account-name"
-                placeholder="e.g. work"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
+          <SettingsGroup
+            label={`${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`}
+            hint="Point an agent at a folder you already use (~/.claude), or a new one: then sign in to it from here."
+          >
+            {accounts.map((account) => (
+              <AccountRow
+                key={account.name}
+                account={account}
+                summary={summaryOf(account, lists)}
+                onOpen={() => onGo({ section: 'accounts', account: account.name })}
               />
-              {nameProblem && (
-                <p className="m-0 text-[12px] text-[var(--soromi-danger-soft)]">{nameProblem}</p>
-              )}
-            </div>
-            {rows.map((row, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional and stable.
-              <div key={index} className="flex items-end gap-2">
-                <div className="flex w-36 flex-col gap-1.5">
-                  {index === 0 && <Label>Provider</Label>}
-                  <Select
-                    value={row.provider}
-                    onValueChange={(value) => value && updateRow(index, { provider: value })}
-                  >
-                    <SelectTrigger onBlur={() => check(row.provider, row.configDir)}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PROVIDERS.map((provider) => (
-                        <SelectItem key={provider.value} value={provider.value}>
-                          {provider.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex flex-1 flex-col gap-1.5">
-                  {index === 0 && <Label>Config directory</Label>}
-                  <div className="relative">
-                    <Input
-                      className="pr-8"
-                      placeholder="~/.claude"
-                      value={row.configDir}
-                      onChange={(event) => updateRow(index, { configDir: event.target.value })}
-                      onBlur={() => check(row.provider, row.configDir)}
-                    />
-                    <span className="-translate-y-1/2 absolute top-1/2 right-2">
-                      <StatusDot
-                        status={providerStatus[loginKey(row.provider, row.configDir.trim())]}
-                      />
-                    </span>
-                  </div>
-                </div>
-                <Button variant="ghost" onClick={() => fillIsolatedDir(index)}>
-                  New
-                </Button>
-                {rows.length > 1 && (
-                  <Button variant="ghost" onClick={() => removeRow(index)}>
-                    ✕
-                  </Button>
-                )}
-              </div>
             ))}
-            <div className="mt-1 flex justify-between">
-              <Button variant="secondary" onClick={addRow}>
-                <PlusSvg width={14} height={14} />
-                Add provider
-              </Button>
-              <Button onClick={save} disabled={!name.trim() || nameProblem !== null}>
-                {editing ? 'Save changes' : 'Save account'}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </SettingsGroup>
+        </SettingsPage>
+      )}
 
+      <AddLoginDialog
+        adding={adding}
+        profiles={profiles}
+        onClose={() => setAdding(null)}
+        onAdd={addLogin}
+      />
       <SignInDialog target={signingIn} onClose={() => setSigningIn(null)} />
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-        title="Delete account"
-        destructive
-        confirmLabel="Delete"
-        onConfirm={() => {
-          if (deleteTarget) transport.send({ type: 'delete-account', name: deleteTarget })
-          setDeleteTarget(null)
-        }}
-      >
-        Delete account "{deleteTarget}"? This removes its stored logins.
-      </ConfirmDialog>
     </>
   )
 }
 
-/** Logged-in indicator: green when logged in, amber when not, gray when unchecked. */
-function StatusDot({ status }: { status: boolean | undefined }) {
-  const title = status === undefined ? 'Not checked' : status ? 'Logged in' : 'Not logged in'
+/** What an account comes to: the logins that are out, or else its integrations. */
+function summaryOf(
+  account: AccountView,
+  lists: ReturnType<typeof useIntegrationLists>['lists'],
+): { text: string; warn: boolean } | undefined {
+  const out = account.logins.filter((login) => login.signedIn === false).length
+  if (out > 0) {
+    return { text: out === 1 ? 'Not signed in' : `${out} logins not signed in`, warn: true }
+  }
+  const agents = INTEGRATION_AGENTS.filter(
+    (agent) => account.own || account.logins.some((login) => login.agent === agent),
+  )
+  return accountIntegrationsLine(account.name, agents, lists)
+}
+
+function AccountRow({
+  account,
+  summary,
+  onOpen,
+}: {
+  account: AccountView
+  summary: { text: string; warn: boolean } | undefined
+  onOpen: () => void
+}) {
   return (
-    <span
-      className={cn(
-        'h-2 w-2 flex-shrink-0 rounded-full',
-        status === undefined
-          ? 'bg-[var(--soromi-text-faint)]'
-          : status
-            ? 'bg-[var(--soromi-ok)]'
-            : 'bg-[var(--soromi-warn)]',
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full cursor-pointer appearance-none items-center gap-4 border-none bg-transparent px-5 py-4 text-left transition-colors hover:bg-[var(--soromi-bg-hover)]"
+    >
+      <AccountTile name={account.name} size={38} />
+      <span className="flex min-w-0 flex-1 flex-col gap-2">
+        <span className="truncate text-[15px] text-[var(--soromi-text)]">{account.name}</span>
+        {account.logins.length === 0 ? (
+          <span className="text-[12.5px] text-[var(--soromi-text-muted)]">No logins</span>
+        ) : (
+          <span className="flex gap-1.5">
+            {account.logins.map((login) => (
+              <span
+                key={login.agent}
+                title={`${agentLabel(login.agent)} · ${loginFolder(login)}${
+                  login.signedIn === false ? ' · Not signed in' : ''
+                }`}
+                className="relative flex h-[28px] w-[28px] items-center justify-center rounded-[8px] bg-[var(--soromi-bg-hover)] text-[var(--soromi-text)]"
+              >
+                <ProviderIcon provider={login.agent} size={15} />
+                {login.signedIn === false && (
+                  <span className="-top-0.5 -right-0.5 absolute flex">
+                    <WarnDot />
+                  </span>
+                )}
+              </span>
+            ))}
+          </span>
+        )}
+      </span>
+      {summary && (
+        <span
+          className={cn(
+            'flex items-center gap-2 text-[13px]',
+            summary.warn ? 'text-[var(--soromi-amber-text)]' : 'text-[var(--soromi-text-muted)]',
+          )}
+        >
+          {summary.warn && <WarnDot />}
+          {summary.text}
+        </span>
       )}
-      title={title}
-    />
+      <Chevron className="text-[var(--soromi-text-faint)]" />
+    </button>
   )
 }

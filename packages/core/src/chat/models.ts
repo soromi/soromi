@@ -76,6 +76,25 @@ export function selectedModel(models: ProviderModels, model: string | null): Mod
   return models.models.find((option) => option.value === model) ?? models.models[0]
 }
 
+/** A model's name as its provider lists it, or the name itself when it lists no such model. */
+export function modelName(models: ProviderModels, model: string): string {
+  return models.models.find((option) => option.value === model)?.label ?? model
+}
+
+/**
+ * What the default model (no model named) is for an account: the one the account saved
+ * (`saved`), else the provider's built-in default as its list describes it. `undefined` while the
+ * account's is not known.
+ */
+export function defaultModelLine(
+  models: ProviderModels,
+  saved: string | null | undefined,
+): string | undefined {
+  if (saved === undefined) return undefined
+  if (saved === null) return models.models.find((option) => option.value === null)?.description
+  return `${modelName(models, saved)} · this account's default`
+}
+
 /** An effort level's display name. */
 export function effortLabel(models: ProviderModels, effort: string): string {
   return models.effortLabels[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)

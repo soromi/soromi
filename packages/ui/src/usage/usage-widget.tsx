@@ -1,111 +1,96 @@
 import {
+  FILLING_PERCENT,
+  FULL_PERCENT,
+  type Login,
+  groupLoginUsage,
+  loginUsageNote,
+  sameLogin,
   usageAgentName,
   usageFill,
-  usageManageUrl,
-  usageResets,
-  usageSoonestReset,
-  usageWindowLabel,
+  usageLevel,
+  usagePeak,
+  usageResetShort,
+  usageWindowShort,
 } from '@soromi/core'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 
 //Components
-import { AgentLogo } from './agent-logo'
+import { ProviderIcon } from '../icons/provider-icon'
 
 //Utils
 import { cn } from '../lib/utils'
 
 //Types
-import type { AgentUsage } from '@soromi/protocol'
+import type { LoginUsage, UsageWindow } from '@soromi/protocol'
 
-/** Per-agent artwork: the accent color for bars/logo, and which logo. Names and links are core's. */
-const BRANDS: Record<string, { color: string; logo: 'claude' | 'codex' }> = {
-  claude: { color: '#c96442', logo: 'claude' },
-  codex: { color: '#6b82ac', logo: 'codex' },
+const BARS = {
+  room: 'bg-[var(--soromi-text-muted)]',
+  filling: 'bg-[var(--soromi-amber)]',
+  full: 'bg-[var(--soromi-danger)]',
 }
-
-/** Fixed dot colors for the status-bar usage trigger, by position (matches the design). */
-const USAGE_DOT = ['#d97757', '#8fa2c4']
-
-type WindowView = { key: string; label: string; percent: number; width: string }
-type AgentView = {
-  agent: string
-  label: string
-  color: string
-  logo: 'claude' | 'codex'
-  plan: string | null
-  note: string | null
-  windows: WindowView[]
+const NUMBERS = {
+  room: 'text-[var(--soromi-text-dim)]',
+  filling: 'text-[var(--soromi-amber-text)]',
+  full: 'text-[var(--soromi-danger)]',
 }
 
 export interface UsageWidgetProps {
-  /** Plan usage per agent active in the current workspace (from the daemon's cache). */
-  agents: AgentUsage[]
-  /** A fetch is in flight (spins the refresh icon). */
+  /** Usage by login, as far as it is known. */
+  usage: LoginUsage[]
+  /** The login the session in front runs under. */
+  current: Login | null
+  /** The workspace's logins: what is shown of `usage` unless every account is. */
+  workspace: Login[]
+  all: boolean
+  onAll: (all: boolean) => void
   loading: boolean
   /** No workspace active: the trigger is inert. */
   disabled?: boolean
   onRefresh: () => void
-  /** Open the agent's plan-management page (desktop opens externally; web opens a tab). */
-  onManage?: (url: string) => void
 }
 
 /**
- * Presentational usage indicator for the status bar. Shows inline session percentages and opens a
- * popup with rolling-window usage per agent. The host supplies the data + refresh; this owns only
- * the popup open state and the per-brand view math, so desktop and web render the same widget.
+ * Usage in the status bar: how full the plan is that the session in front runs under, and on
+ * opening it each account's, the workspace's or everyone's. The host supplies what is known and
+ * asks for it; this owns only whether it is open.
  */
-export function UsageWidget({ agents, loading, disabled, onRefresh, onManage }: UsageWidgetProps) {
+export function UsageWidget({
+  usage,
+  current,
+  workspace,
+  all,
+  onAll,
+  loading,
+  disabled,
+  onRefresh,
+}: UsageWidgetProps) {
   const [open, setOpen] = useState(false)
-
-  const views = useMemo<AgentView[]>(
-    () =>
-      agents.map((usage) => {
-        const brand = BRANDS[usage.agent]
-
-        return {
-          agent: usage.agent,
-          label: usageAgentName(usage.agent),
-          color: brand?.color ?? 'var(--soromi-accent)',
-          logo: brand?.logo ?? 'claude',
-          plan: usage.plan ?? null,
-          note: usage.note ?? null,
-          windows: usage.windows.map((window) => ({
-            key: window.label,
-            label: usageWindowLabel(window.label),
-            percent: Math.round(window.percent),
-            width: `${usageFill(window.percent) * 100}%`,
-          })),
-        }
-      }),
-    [agents],
-  )
-
-  const soonestReset = useMemo(() => {
-    const at = usageSoonestReset(agents)
-
-    return at === null ? null : usageResets(at, Date.now() / 1000)
-  }, [agents])
-
-  const manageUrl = useMemo(() => usageManageUrl(agents[0]?.agent ?? ''), [agents])
-
-  const triggerStats = useMemo(
-    () =>
-      views
-        .filter((view) => view.windows.length > 0)
-        .map((view) => ({
-          agent: view.agent,
-          color: view.color,
-          percent: view.windows[0].percent,
-        })),
-    [views],
-  )
+  const now = Date.now() / 1000
+  const mine = current && usage.find((one) => sameLogin(one, current))
+  const peak = usagePeak(mine?.usage)
+  const groups = groupLoginUsage(usage, all ? undefined : workspace)
+  const tip = current
+    ? `This session runs on ${current.account} · ${usageAgentName(current.agent)}${
+        mine?.usage?.windows.length
+          ? `. ${mine.usage.windows
+              .map((window) => `${usageWindowShort(window.label)} ${Math.round(window.percent)}%`)
+              .join(', ')}.`
+          : ''
+      }`
+    : undefined
 
   return (
     <div className="relative">
       <button
         type="button"
-        className="flex cursor-pointer appearance-none items-center gap-[7px] rounded-lg border-none bg-transparent px-[10px] py-[5px] font-medium text-[var(--soromi-text-faint)] text-xs transition-colors enabled:hover:bg-[var(--soromi-bg-hover)] enabled:hover:text-[var(--soromi-text-dim)] disabled:cursor-default disabled:opacity-[0.55]"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={cn(
+          'flex cursor-pointer appearance-none items-center gap-[7px] rounded-lg border-none bg-transparent px-[10px] py-[5px] font-medium text-[var(--soromi-text-faint)] text-xs transition-colors enabled:hover:bg-[var(--soromi-bg-hover)] enabled:hover:text-[var(--soromi-text-dim)] disabled:cursor-default disabled:opacity-[0.55]',
+          open && 'bg-[var(--soromi-bg-hover)]',
+        )}
         disabled={disabled}
+        title={tip}
         onClick={() => setOpen((o) => !o)}
       >
         <svg
@@ -123,25 +108,17 @@ export function UsageWidget({ agents, loading, disabled, onRefresh, onManage }: 
           <path d="M7 15l3.5-4 3 2.5L21 6" />
         </svg>
         <span className="font-semibold text-[var(--soromi-text-dim)]">Usage</span>
-
-        {triggerStats.map((stat, i) => (
-          <span
-            key={stat.agent}
-            className="inline-flex items-center gap-[5px] font-semibold text-[var(--soromi-text-dim)] text-xs"
-          >
-            <span
-              className="h-[6px] w-[6px] rounded-full"
-              style={{ background: USAGE_DOT[i] ?? stat.color }}
-            />
-            {stat.percent}%
-          </span>
-        ))}
-
+        {current && (
+          <>
+            <ProviderIcon provider={current.agent} size={13} />
+            <span className="max-w-[110px] truncate">{current.account}</span>
+          </>
+        )}
+        {peak !== null && (
+          <span className={cn('font-semibold', NUMBERS[usageLevel(peak)])}>{peak}%</span>
+        )}
         <svg
-          className={cn(
-            'text-[var(--soromi-text-faint)] transition-transform',
-            open && 'rotate-180',
-          )}
+          className={cn('transition-transform', open && 'rotate-180')}
           width="12"
           height="12"
           viewBox="0 0 24 24"
@@ -161,105 +138,24 @@ export function UsageWidget({ agents, loading, disabled, onRefresh, onManage }: 
           {/** biome-ignore lint/a11y/noStaticElementInteractions: click-away backdrop. */}
           {/** biome-ignore lint/a11y/useKeyWithClickEvents: click-away backdrop. */}
           <div className="fixed inset-0 z-[60]" onClick={() => setOpen(false)} />
-          <div className="absolute bottom-10 left-1 z-[61] w-80 overflow-hidden rounded-[14px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-rail)] [box-shadow:var(--soromi-shadow-float)]">
-            <div className="flex items-center justify-between border-[var(--soromi-border)] border-b px-3.5 pt-[13px] pb-[11px]">
-              <span className="font-semibold text-[12.5px] text-[var(--soromi-text)]">Usage</span>
-              <div className="flex items-center gap-1.5">
-                {soonestReset && (
-                  <span className="text-[var(--soromi-text-faint)] text-xs">{soonestReset}</span>
-                )}
-                <button
-                  type="button"
-                  className={cn(
-                    'flex h-6 w-6 cursor-pointer appearance-none items-center justify-center rounded-md border-none bg-transparent text-[var(--soromi-text-faint)] enabled:hover:bg-[var(--soromi-bg-hover)] enabled:hover:text-[var(--soromi-text-dim)]',
-                    loading && 'animate-[spin_0.8s_linear_infinite]',
-                  )}
-                  onClick={onRefresh}
-                  aria-label="Refresh usage"
-                  disabled={loading}
-                >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                    <path d="M21 3v6h-6" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2 p-2.5">
-              {views.length === 0 ? (
-                <div className="px-1.5 pt-3.5 pb-4 text-center">
-                  <div className="font-medium text-[13px] text-[var(--soromi-text-dim)]">
-                    {loading ? 'Loading usage…' : 'No usage available'}
-                  </div>
-                  {!loading && (
-                    <div className="mt-[3px] text-[11.5px] text-[var(--soromi-text-faint)]">
-                      Sign in to an agent to see plan usage.
-                    </div>
-                  )}
-                </div>
-              ) : (
-                views.map((view) => (
-                  <div
-                    key={view.agent}
-                    className="flex flex-col gap-[11px] px-1 py-3.5 [&:not(:first-child)]:border-[var(--soromi-border)] [&:not(:first-child)]:border-t"
-                  >
-                    <div className="flex items-center gap-[9px]">
-                      <AgentLogo kind={view.logo} color={view.color} />
-                      <span className="font-bold text-[var(--soromi-text)] text-sm">
-                        {view.label}
-                      </span>
-                      {view.plan && (
-                        <span className="ml-auto font-semibold text-[var(--soromi-text-faint)] text-xs capitalize">
-                          {view.plan}
-                        </span>
-                      )}
-                    </div>
-                    {view.note && (
-                      <p className="m-0 text-[11.5px] text-[var(--soromi-text-dim)] leading-[1.45]">
-                        {view.note}
-                      </p>
-                    )}
-                    {view.windows.map((window) => (
-                      <div key={window.key} className="flex flex-col gap-1">
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-[12.5px] text-[var(--soromi-text-dim)]">
-                            {window.label}
-                          </span>
-                          <span className="font-bold text-[13px] text-[var(--soromi-text)]">
-                            {window.percent}%
-                          </span>
-                        </div>
-                        <div className="h-[7px] overflow-hidden rounded bg-[var(--soromi-bg-active)]">
-                          <div
-                            className="h-full rounded"
-                            style={{ width: window.width, background: view.color }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ))
-              )}
-            </div>
-
-            {manageUrl && onManage && (
+          <div
+            role="dialog"
+            aria-label="Usage"
+            className="absolute bottom-10 left-1 z-[61] flex max-h-[min(780px,calc(100vh-90px))] w-[392px] flex-col overflow-hidden rounded-[14px] border border-[var(--soromi-border)] bg-[var(--soromi-bg-rail)] [box-shadow:var(--soromi-shadow-float)]"
+          >
+            <div className="flex flex-none items-center gap-1 px-3.5 pt-3.5 pb-2">
+              <span className="mr-auto font-semibold text-[13.5px] text-[var(--soromi-text)]">
+                Usage
+              </span>
+              <Scope label="This workspace" on={!all} onPick={() => onAll(false)} />
+              <Scope label="All accounts" on={all} onPick={() => onAll(true)} />
               <button
                 type="button"
-                className="flex w-full cursor-pointer appearance-none items-center justify-between border-[var(--soromi-border)] border-t bg-transparent px-3.5 py-3 font-medium text-[13px] text-[var(--soromi-text-dim)] hover:bg-[var(--soromi-bg-hover)] hover:text-[var(--soromi-text)]"
-                onClick={() => onManage(manageUrl)}
+                className="ml-0.5 flex h-6 w-6 cursor-pointer appearance-none items-center justify-center rounded-md border-none bg-transparent text-[var(--soromi-text-faint)] enabled:hover:bg-[var(--soromi-bg-hover)] enabled:hover:text-[var(--soromi-text-dim)]"
+                onClick={onRefresh}
+                aria-label="Read usage again"
+                disabled={loading}
               >
-                Manage plan
                 <svg
                   width="13"
                   height="13"
@@ -270,15 +166,139 @@ export function UsageWidget({ agents, loading, disabled, onRefresh, onManage }: 
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
+                  className={cn(loading && 'animate-spin')}
                 >
-                  <path d="M7 17L17 7" />
-                  <path d="M7 7h10v10" />
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <path d="M21 3v6h-6" />
                 </svg>
               </button>
-            )}
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col divide-y divide-[var(--soromi-border-subtle)] overflow-y-auto px-3.5 pb-1.5">
+              {groups.length === 0 && (
+                <div className="py-6 text-center text-[12.5px] text-[var(--soromi-text-muted)]">
+                  {loading ? 'Reading usage…' : 'No account is signed in.'}
+                </div>
+              )}
+              {groups.map((group) => (
+                <section key={group.account} className="flex flex-col gap-3 py-3">
+                  <h3 className="m-0 font-semibold text-[13px] text-[var(--soromi-text)]">
+                    {group.account}
+                  </h3>
+                  {group.logins.map((one) => (
+                    <LoginRow
+                      key={one.agent}
+                      one={one}
+                      inUse={current !== null && sameLogin(current, one)}
+                      now={now}
+                    />
+                  ))}
+                </section>
+              ))}
+            </div>
+
+            <div className="flex flex-none items-center justify-between gap-3 border-[var(--soromi-border-subtle)] border-t px-3.5 py-2.5 text-[11px] text-[var(--soromi-text-muted)]">
+              <span>Turns amber and red as a limit gets close.</span>
+              <span className="flex flex-none gap-3">
+                <Legend className="bg-[var(--soromi-amber)]" label={`${FILLING_PERCENT}%+`} />
+                <Legend className="bg-[var(--soromi-danger)]" label={`${FULL_PERCENT}%+`} />
+              </span>
+            </div>
           </div>
         </>
       )}
     </div>
+  )
+}
+
+/** One login: its agent and plan, and each of its windows. */
+function LoginRow({ one, inUse, now }: { one: LoginUsage; inUse: boolean; now: number }) {
+  const note = loginUsageNote(one)
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-2 text-[var(--soromi-text)]">
+        <ProviderIcon provider={one.agent} size={14} />
+        <span className="text-[12.5px] text-[var(--soromi-text)]">{usageAgentName(one.agent)}</span>
+        {one.usage?.plan && (
+          <span className="text-[11.5px] text-[var(--soromi-text-faint)] capitalize">
+            {one.usage.plan}
+          </span>
+        )}
+        {inUse && (
+          <span className="ml-auto rounded-full bg-[var(--soromi-accent-dim)] px-[7px] py-px text-[11px] text-[var(--soromi-accent)]">
+            In use
+          </span>
+        )}
+      </div>
+      {note ? (
+        <p
+          className={cn(
+            'm-0 text-[11.5px] leading-[1.45]',
+            one.signedIn ? 'text-[var(--soromi-text-faint)]' : 'text-[var(--soromi-amber-text)]',
+          )}
+        >
+          {note}
+        </p>
+      ) : (
+        one.usage?.windows.map((window) => (
+          <WindowRow key={window.label} window={window} now={now} />
+        ))
+      )}
+    </div>
+  )
+}
+
+function WindowRow({ window, now }: { window: UsageWindow; now: number }) {
+  const level = usageLevel(window.percent)
+  return (
+    <div className="flex items-center gap-2.5 text-[11.5px]">
+      <span className="w-12 flex-none truncate text-[var(--soromi-text-muted)]">
+        {usageWindowShort(window.label)}
+      </span>
+      <span className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--soromi-bg-active)]">
+        <span
+          className={cn('block h-full rounded-full', BARS[level])}
+          style={{ width: `${usageFill(window.percent) * 100}%` }}
+        />
+      </span>
+      <span
+        className={cn(
+          'w-9 flex-none text-right font-semibold text-[12.5px] tabular-nums',
+          NUMBERS[level],
+        )}
+      >
+        {Math.round(window.percent)}%
+      </span>
+      <span className="w-[98px] flex-none whitespace-nowrap text-right text-[var(--soromi-text-faint)]">
+        {window.resetsAt !== undefined && usageResetShort(window.resetsAt, now)}
+      </span>
+    </div>
+  )
+}
+
+function Scope({ label, on, onPick }: { label: string; on: boolean; onPick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onPick}
+      className={cn(
+        'cursor-pointer appearance-none rounded-[6px] border-none px-2.5 py-1 text-[12px] transition-colors',
+        on
+          ? 'bg-[var(--soromi-bg-active)] text-[var(--soromi-text)]'
+          : 'bg-transparent text-[var(--soromi-text-muted)] hover:text-[var(--soromi-text)]',
+      )}
+    >
+      {label}
+    </button>
+  )
+}
+
+function Legend({ className, label }: { className: string; label: string }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', className)} />
+      {label}
+    </span>
   )
 }

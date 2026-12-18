@@ -31,13 +31,17 @@ registerRendererScheme()
 registerIpcHandlers()
 guardBrowserViews()
 
+// Started now rather than once the app is ready: finding the shell's PATH and bringing the daemon
+// up take a while, and need nothing of a ready app, so they run while Electron itself starts.
+const daemonStarting = isPrimary && !started ? startDaemon() : null
+
 app.whenReady().then(async () => {
-  if (!isPrimary) return
+  if (!daemonStarting) return
 
   setDevDockIcon()
   serveRenderer()
 
-  const daemon = await startDaemon()
+  const daemon = await daemonStarting
   createMainWindow(daemon)
   watchPresence(getMainWindow)
 

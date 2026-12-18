@@ -87,6 +87,17 @@ fn notify_cue(payload: Option<serde_json::Value>) -> String {
     }
 }
 
+/// Whether this process was started by an agent's hook (`hook`, `codex-notify`, `codex-hook`),
+/// whatever it was handed. One with nothing to deliver (an event Soromi doesn't follow, empty or
+/// broken input) still ends quietly: a hook that fails shows up in the agent's chat as "Hook
+/// failed" on every prompt.
+pub fn is_bridge() -> bool {
+    matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("hook" | "codex-notify" | "codex-hook")
+    )
+}
+
 /// Reads and parses the JSON an agent hook passes on stdin.
 fn read_stdin_json() -> Option<serde_json::Value> {
     use std::io::Read;

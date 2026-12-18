@@ -3,7 +3,7 @@
 // a daemon already runs on the same Soromi home, which the window then uses as it is. Everything
 // else — the sessions, agents, notifications — lives in the daemon; the renderer talks to it over WS.
 
-import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as net from 'node:net'
@@ -48,19 +48,29 @@ function freePort(): Promise<number> {
  * menu) inherits only a minimal PATH, but the daemon launches agents (claude, etc.) and needs the
  * same PATH a terminal has, so we compute it here and pass it into the daemon child's env.
  */
-function loginShellPath(): string {
-  if (process.platform === 'win32') return process.env.PATH || ''
-  try {
-    const sh = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
-    const out = execFileSync(sh, ['-ilc', 'printf %s "$PATH"'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    return out.trim() || process.env.PATH || ''
-  } catch {
-    return process.env.PATH || ''
-  }
+function loginShellPath(): Promise<string> {
+  const inherited = process.env.PATH || ''
+  if (process.platform === 'win32') return Promise.resolve(inherited)
+  const sh = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash')
+  return new Promise((resolve) => {
+    // Asked without holding up the main process, and not for ever: a shell whose startup files
+    // hang must not keep the app from opening.
+    const child = execFile(
+      sh,
+      ['-ilc', 'printf %s "$PATH"'],
+      { encoding: 'utf8', timeout: SHELL_TIMEOUT_MS },
+      (error, stdout) => resolve((error ? '' : stdout.trim()) || inherited),
+    )
+    child.stdin?.end()
+  })
 }
+
+/** How long the login shell gets to say its PATH before the app goes on with the one it has. */
+const SHELL_TIMEOUT_MS = 5000
+
+/** How often a daemon that is not accepting yet is tried again: quickly at first (it is usually up
+ *  within a few tries), then at an easy pace. */
+const PORT_RETRY_MS = { first: 20, later: 120, quickFor: 500 }
 
 /** Resolves once something is accepting connections on `port`, or after `timeout` ms regardless. */
 function waitForPort(port: number, timeout = 8000): Promise<boolean> {
@@ -74,8 +84,13 @@ function waitForPort(port: number, timeout = 8000): Promise<boolean> {
       })
       sock.once('error', () => {
         sock.destroy()
-        if (Date.now() - start > timeout) resolve(false)
-        else setTimeout(tryOnce, 120)
+        const waited = Date.now() - start
+        if (waited > timeout) resolve(false)
+        else
+          setTimeout(
+            tryOnce,
+            waited < PORT_RETRY_MS.quickFor ? PORT_RETRY_MS.first : PORT_RETRY_MS.later,
+          )
       })
     }
     tryOnce()
@@ -103,7 +118,8 @@ function runningDaemon(): DaemonLink | null {
  *  terminal, a service), the one spawned steps aside and the window uses that one instead, with the
  *  token it published; it is not this app's, so quitting leaves it running. */
 export async function startDaemon(): Promise<DaemonLink> {
-  const port = await freePort()
+  // The login shell is asked for its PATH while the port is found.
+  const [port, shellPath] = await Promise.all([freePort(), loginShellPath()])
   const token = randomBytes(32).toString('hex')
   const child = spawn(daemonBinary(), [], {
     // SOROMI_LAUNCHER tells the daemon it is this app's, which it reports to every client.
@@ -112,7 +128,7 @@ export async function startDaemon(): Promise<DaemonLink> {
       SOROMI_PORT: String(port),
       SOROMI_LOCAL_TOKEN: token,
       SOROMI_LAUNCHER: 'desktop',
-      PATH: loginShellPath(),
+      PATH: shellPath,
     },
     stdio: 'inherit',
   })
@@ -122,7 +138,10 @@ export async function startDaemon(): Promise<DaemonLink> {
     child.once('exit', (code) => resolve(code === ALREADY_RUNNING ? runningDaemon() : null))
   })
   const outcome = await Promise.race([
-    waitForPort(port).then(() => ({ own: { port, token } })),
+    waitForPort(port).then((accepting) => {
+      if (!accepting) console.error(`soromi-daemon is not accepting on port ${port} yet`)
+      return { own: { port, token } }
+    }),
     steppedAside.then((running) => ({ running })),
   ])
   if ('running' in outcome) {

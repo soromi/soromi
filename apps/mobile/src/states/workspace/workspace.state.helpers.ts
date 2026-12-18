@@ -12,6 +12,10 @@ export const getDiffKey = (
   staged: boolean,
 ): string => `${workspace}\n${folder}\n${path}\n${staged ? 'staged' : 'worktree'}`
 
+/** What a pull request is kept under: its repository (a folder of the workspace), its number. */
+export const getPullKey = (workspace: string, folder: string, number: number): string =>
+  `${workspace}\n${folder}\n#${number}`
+
 /** Whether `candidate` is `path` itself or something inside it. */
 export const isWithin = (candidate: string, path: string): boolean =>
   candidate === path || candidate.startsWith(`${path}/`)

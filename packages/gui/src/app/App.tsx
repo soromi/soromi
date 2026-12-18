@@ -149,6 +149,36 @@ export function App() {
         case 'image':
           imageArrived(message.url, message.mediaType, message.data)
           break
+        case 'integrations':
+          ui.setIntegrations(message.agent, message.account, {
+            path: message.path,
+            items: message.items,
+            sharedWith: message.sharedWith ?? [],
+            note: message.note,
+            error: message.error,
+          })
+          break
+        case 'integration-changed':
+          ui.setIntegrationChange(message.request, { error: message.error })
+          break
+        case 'requirements':
+          ui.setRequirements(message.items)
+          break
+        case 'requirement-step':
+          ui.setRequirementStep(message.id, message.step)
+          break
+        case 'integration-login':
+          ui.setIntegrationLogin(
+            message.agent,
+            message.account,
+            message.name,
+            message.error
+              ? { state: 'failed', error: message.error }
+              : message.url
+                ? { state: 'browser', url: message.url }
+                : { state: 'done' },
+          )
+          break
         case 'path-trashed':
           ui.pathTrashed(message.workspace, message.path)
           break
@@ -188,6 +218,8 @@ export function App() {
     })
     // Re-sync on every (re)connect, so restored spaces reappear after a daemon restart.
     const offOpen = transport.onOpen(() => {
+      // Sign-ins the old daemon was following are not this one's to finish.
+      useAppStore.getState().clearIntegrationLogins()
       client.setConnected(true)
       transport.send({ type: 'list-workspaces' })
       // The per-provider model catalogs (the composer's model picker) — provider-owned, fetched here.

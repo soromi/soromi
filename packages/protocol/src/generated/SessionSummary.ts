@@ -62,4 +62,9 @@ queuePaused?: boolean,
  * seconds: how long ago it was last at work. A tab restored when the daemon starts takes it
  * from when its conversation was last written; absent for one that has none yet.
  */
-updated?: number, };
+updated?: number, 
+/**
+ * When it was pinned to the top of its workspace's list, in Unix seconds; pinned sessions
+ * are listed in the order they were pinned. Absent when it is not pinned.
+ */
+pinned?: number, };

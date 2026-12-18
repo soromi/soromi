@@ -11,6 +11,7 @@ pub mod files;
 pub mod home;
 pub mod hooks;
 pub mod instance;
+pub mod integrations;
 pub mod keep_awake;
 pub mod models;
 pub mod notifications;

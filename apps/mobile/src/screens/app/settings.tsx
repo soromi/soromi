@@ -21,6 +21,10 @@ import { Unpair } from '@/features/settings/components/unpair'
 //Constants
 import { SETTINGS } from '@/features/settings/constants/settings'
 
+//Helpers
+import { getIntegrationsHref } from '@/features/integrations/helpers'
+import { getAccountsHref } from '@/features/workspaces/helpers'
+
 /**
  * The app's own settings: what is about this phone, not about the computer (its workspaces are
  * set up there). One section per subject, so the next one has a place to go.
@@ -30,6 +34,9 @@ export const SettingsScreen = () => {
   const router = useRouter()
 
   const handleAbout = useCallback(() => router.push(routes.app.about), [router])
+
+  const handleAccounts = useCallback(() => router.push(getAccountsHref()), [router])
+  const handleIntegrations = useCallback(() => router.push(getIntegrationsHref()), [router])
 
   // Back to the home, which is where an unpaired phone is sent on to the pairing screen.
   const handleUnpaired = useCallback(() => {
@@ -47,6 +54,24 @@ export const SettingsScreen = () => {
           </Text>
           <Unpair onUnpaired={handleUnpaired} />
         </SettingsSection>
+        <Card>
+          <ActionRow
+            key="accounts"
+            icon="user"
+            tone="body"
+            label={SETTINGS.accounts.accounts}
+            chevron
+            onPress={handleAccounts}
+          />
+          <ActionRow
+            key="integrations"
+            icon="plug"
+            tone="body"
+            label={SETTINGS.accounts.integrations}
+            chevron
+            onPress={handleIntegrations}
+          />
+        </Card>
         <SettingsSection title={SETTINGS.connection.title}>
           <ConnectionStats />
         </SettingsSection>

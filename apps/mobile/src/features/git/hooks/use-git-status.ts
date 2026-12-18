@@ -1,53 +1,27 @@
-import { repoToShow } from '@soromi/core'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 
 //Constants
 import { GIT } from '../constants/git'
 
+//Hooks
+import { useRepo } from '@/hooks/use-repo'
+
 //Services
 import { LinkService } from '@/services/link'
 
-//State
-import {
-  useWorkspaceActions,
-  useWorkspaceGitStatus,
-  useWorkspaceRepo,
-  useWorkspaceRepos,
-} from '@/states/workspace/workspace.state.hook'
-
 /**
- * The git status of the repository a workspace's changes are shown for. A workspace can hold
- * several (its root, the folders it is made of, the directories right under the root): the daemon
- * lists them with each status, `select` shows another, and a root that is no repository gives way
- * to the first of them.
+ * The git status of the repository a workspace's changes are shown for (see `useRepo`).
  *
  * The daemon does not push a status, so it is asked for: each time the list comes into view,
- * whenever the link comes back, when another repository is picked, and by `refresh`. `refreshing` is true from a
- * refresh until the answer (or until it has clearly not come).
+ * whenever the link comes back, when another repository is picked, and by `refresh`. `refreshing`
+ * is true from a refresh until the answer (or until it has clearly not come).
  */
 export const useGitStatus = (workspace: string) => {
-  const actions = useWorkspaceActions()
-  const folder = useWorkspaceRepo(workspace)
-  const repos = useWorkspaceRepos(workspace)
-  const status = useWorkspaceGitStatus(workspace, folder)
+  const repo = useRepo(workspace)
   const [refreshing, setRefreshing] = useState(false)
-
-  const ask = useCallback(
-    () => LinkService.send({ type: 'git-status', workspace, folder }),
-    [workspace, folder],
-  )
-
-  // Nothing to show at this folder, and the workspace has repositories elsewhere: show the first.
-  const instead = status && repos ? repoToShow(folder, status.isRepo, repos) : null
-  useEffect(() => {
-    if (instead !== null) actions.selectRepo(workspace, instead)
-  }, [instead, actions, workspace])
-
-  const select = useCallback(
-    (next: string) => actions.selectRepo(workspace, next),
-    [actions, workspace],
-  )
+  const status = repo.status
+  const ask = repo.ask
 
   // Each time the list comes into view: when it is first shown, and on the way back from a diff,
   // by when the agent may have changed more.
@@ -73,11 +47,11 @@ export const useGitStatus = (workspace: string) => {
 
   return {
     // While it is giving way to another, there is nothing of this folder's worth showing.
-    status: instead === null ? status : undefined,
-    folder,
-    repos,
+    status: repo.settling ? undefined : status,
+    folder: repo.folder,
+    repos: repo.repos,
     refreshing,
     refresh,
-    select,
+    select: repo.select,
   }
 }

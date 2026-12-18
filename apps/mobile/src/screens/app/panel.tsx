@@ -23,7 +23,8 @@ import { useDaemonWorkspaceName } from '@/states/daemon/daemon.state.hook'
 
 /**
  * A session's panel as a screen of its own, which is how a phone shows it: the files of its
- * workspace, its commands and skills, the workspace's uncommitted changes, and terminals in it.
+ * workspace, its commands and skills, the workspace's uncommitted changes, its pull requests,
+ * and terminals in it.
  */
 export const PanelScreen = () => {
   const styles = useThemedStyles(makeStyles)
@@ -36,7 +37,9 @@ export const PanelScreen = () => {
   const options = useMemo(
     () => ({
       ...getHeaderTitle(workspace ?? ''),
-      ...getHeaderActions(() => <PanelTabs active={view} onSelect={setView} />),
+      ...getHeaderActions(() => (
+        <PanelTabs active={view} workspace={workspace} onSelect={setView} />
+      )),
     }),
     [workspace, view],
   )

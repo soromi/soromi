@@ -5,7 +5,7 @@
 //   - `window.__SOROMI_ELECTRON__` — the native platform calls `packages/gui/src/lib/host.ts` routes
 //     to when running under Electron. Each maps to an IPC handler in `main.ts`.
 
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 /** Reads a `--name=value` argument passed via the window's `webPreferences.additionalArguments`. */
 function arg(name: string): string {
@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('__SOROMI_ELECTRON__', {
   revealInFinder: (target: string): void => {
     void ipcRenderer.invoke('reveal', target)
   },
+  pathForFile: (file: File): string => webUtils.getPathForFile(file),
+  appIcon: (target: string): Promise<string | null> => ipcRenderer.invoke('app-icon', target),
   focusWindow: (): Promise<void> => ipcRenderer.invoke('focus-window'),
   setAppearance: (appearance: 'dark' | 'light'): void => {
     void ipcRenderer.invoke('set-appearance', appearance)

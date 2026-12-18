@@ -10,22 +10,21 @@ use soromi_protocol::Status;
 
 /// Reads a chunk of Claude's PTY output for a status signal. Returns `None` when it carries none.
 pub fn parse(chunk: &str) -> Option<Status> {
-    let text = chunk.to_lowercase();
-    if PROMPT.is_match(&text) {
+    if PROMPT.is_match(chunk) {
         return Some(Status::WaitingInput);
     }
-    if WORKING.is_match(&text) {
+    if WORKING.is_match(chunk) {
         return Some(Status::Thinking);
     }
     None
 }
 
 static PROMPT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\(y/n\)|\[y/n\]|allow .*\?").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\(y/n\)|\[y/n\]|allow .*\?").unwrap());
 // "esc to interrupt" is Claude's stable "I'm working" footer, shown regardless of which whimsical
 // spinner word ("Musing…", "Unravelling…") is animating — so it catches turns the word list misses.
 static WORKING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\bthinking\b|\breading\b|\bediting\b|\brunning\b|esc to interrupt").unwrap()
+    Regex::new(r"(?i)\bthinking\b|\breading\b|\bediting\b|\brunning\b|esc to interrupt").unwrap()
 });
 
 #[cfg(test)]

@@ -15,4 +15,8 @@ export type SheetConfig = {
   dismiss: string
   /** Which ways up the sheet may be shown: every way the app itself may be. */
   orientations: NonNullable<ModalProps['supportedOrientations']>
+  /** How long it takes to come up and to leave, in milliseconds, and from how far below. */
+  enterMs: number
+  leaveMs: number
+  rise: number
 }

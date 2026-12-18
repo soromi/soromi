@@ -40,7 +40,7 @@ pub fn parse_agent_line(line: &str) -> Vec<ChatEvent> {
         .unwrap_or_default()
 }
 
-fn parse_value(value: &Value, agent_log: bool) -> Vec<ChatEvent> {
+pub(super) fn parse_value(value: &Value, agent_log: bool) -> Vec<ChatEvent> {
     // A sub-agent's (Task/Agent) own conversation is interleaved into the stream/transcript, tagged
     // `isSidechain: true` (transcript) or with a non-null `parent_tool_use_id` (stream). Those belong
     // to the sub-agent, not the main thread — skip them so they don't render as chat bubbles. The

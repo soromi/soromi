@@ -1,5 +1,12 @@
 import { Check, Copy } from 'lucide-react'
-import { type ComponentProps, isValidElement, type ReactNode, useEffect, useState } from 'react'
+import {
+  type ComponentProps,
+  isValidElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { type BundledLanguage, codeToHtml } from 'shiki'
 import type { Streamdown } from 'streamdown'
 
@@ -41,15 +48,54 @@ function CodeChild({ className, children }: { className?: string; children?: Rea
   )
 }
 
+// Highlighted blocks, most recently used last. A chat that is opened again (its pane was taken down
+// while another was showing) draws its code from here at once, instead of highlighting every block
+// a second time and growing a little as each one lands. One entry holds both appearances.
+const HIGHLIGHT_LIMIT = 400
+const highlighted = new Map<string, string>()
+
+function highlightKey(code: string, language: string): string {
+  return `${language}\u0000${code}`
+}
+
+function recallHighlight(key: string): string | undefined {
+  const html = highlighted.get(key)
+  if (html !== undefined) {
+    highlighted.delete(key)
+    highlighted.set(key, html)
+  }
+  return html
+}
+
+function keepHighlight(key: string, html: string): void {
+  highlighted.delete(key)
+  highlighted.set(key, html)
+  if (highlighted.size > HIGHLIGHT_LIMIT) {
+    const oldest = highlighted.keys().next().value
+    if (oldest !== undefined) highlighted.delete(oldest)
+  }
+}
+
 /** A Shiki-highlighted code card: header (language + copy) over the code, all in one bordered box. */
 export function CodeBlock({ code, language }: { code: string; language: string }) {
-  const [html, setHtml] = useState('')
+  const key = highlightKey(code, language)
+  // What is shown, and the code it is the highlighting of: a block seen before starts with its own.
+  const [shown, setShown] = useState(() => ({ key, html: recallHighlight(key) ?? '' }))
   const [copied, setCopied] = useState(false)
+  const first = useRef(true)
+  const html = shown.html
 
-  // Debounced so a streaming code block (its text grows every ~24ms) doesn't re-run Shiki on every
-  // tick — it highlights once the code settles, showing the plain <pre> until then. A committed block
-  // settles immediately, so it highlights after one short delay.
+  // A block highlights as soon as it appears. After that it waits for its code to settle: one that
+  // is streaming grows every ~24ms, and running Shiki on every tick would never finish; it keeps
+  // the last highlighting (or the plain <pre>) until then.
   useEffect(() => {
+    const wait = first.current ? 0 : 90
+    first.current = false
+    const known = recallHighlight(key)
+    if (known !== undefined) {
+      setShown((current) => (current.key === key ? current : { key, html: known }))
+      return
+    }
     let alive = true
     const id = setTimeout(() => {
       codeToHtml(code, {
@@ -59,14 +105,18 @@ export function CodeBlock({ code, language }: { code: string; language: string }
         themes: { dark: 'github-dark-default', light: 'github-light-default' },
         defaultColor: 'dark',
       })
-        .then((out) => alive && setHtml(out))
-        .catch(() => alive && setHtml('')) // unknown language: fall back to the plain <pre> below
-    }, 90)
+        .then((out) => {
+          keepHighlight(key, out)
+          if (alive) setShown({ key, html: out })
+        })
+        // Unknown language: fall back to the plain <pre> below.
+        .catch(() => alive && setShown({ key, html: '' }))
+    }, wait)
     return () => {
       alive = false
       clearTimeout(id)
     }
-  }, [code, language])
+  }, [key, code, language])
 
   const copy = () => {
     navigator.clipboard?.writeText(code).then(

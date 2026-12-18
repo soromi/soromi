@@ -118,6 +118,10 @@ impl StreamJsonSession {
         }
 
         let mut child = cmd.spawn()?;
+        // Where this account's agent keeps its MCP servers, and where this session has them: what
+        // its init frame says of them is filed there, for Settings › Integrations.
+        let servers_at = crate::integrations::file_of(provider, env)
+            .map(|file| (file, std::path::PathBuf::from(cwd)));
         let stdout = child
             .stdout
             .take()
@@ -181,6 +185,7 @@ impl StreamJsonSession {
             context_tx.clone(),
             permission_mode.clone(),
             stdin.clone(),
+            servers_at,
         );
 
         Ok(Self {
@@ -317,13 +322,22 @@ impl StreamJsonSession {
         let _ = self.status_tx.send(Status::Thinking);
     }
 
-    /// Changes the model + reasoning effort live (the composer's model dropdown) by sending the
-    /// argument-form slash commands the CLI accepts as messages (`/model <alias>`, `/effort <level>`).
-    /// Sent as commands, not recorded in the chat log — they change session state, not the transcript.
-    /// `model` `None` resets to the provider default.
+    /// Changes the model + reasoning effort live (the composer's model dropdown), for this chat
+    /// alone, with the provider's control requests. `model` `None` goes back to the account's
+    /// default.
     pub async fn set_model(&self, model: Option<&str>, effort: Option<&str>) {
-        for command in self.provider.model_commands(model, effort) {
-            self.send_command(&command).await;
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        for control in self.provider.model_controls(model, effort) {
+            let request = json!({
+                "type": "control_request",
+                "request_id": format!("model-{}", SEQ.fetch_add(1, Ordering::Relaxed)),
+                "request": control,
+            })
+            .to_string();
+            let mut stdin = self.stdin.lock().await;
+            let _ = stdin.write_all(request.as_bytes()).await;
+            let _ = stdin.write_all(b"\n").await;
+            let _ = stdin.flush().await;
         }
     }
 
@@ -506,6 +520,7 @@ fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
     context_tx: Arc<watch::Sender<Option<u32>>>,
     permission_mode: Arc<Mutex<PermissionMode>>,
     stdin: Arc<tokio::sync::Mutex<ChildStdin>>,
+    servers_at: Option<(std::path::PathBuf, std::path::PathBuf)>,
 ) -> AbortHandle {
     // Clears the streaming partial and tells viewers the live message is gone (committed / ended).
     let clear_partial = {
@@ -535,19 +550,21 @@ fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
             // The context meter: a turn's prompt + cached tokens are the current context size; a
             // compaction frees it (reset to unknown until the next turn reports the new, smaller size).
             // The provider owns which of its frames/fields carry this.
-            if let Some(update) = provider.context_tokens(&line) {
+            // The line is read once for all it says: a tool's whole output can be on one.
+            let read = provider.read_chat_line(&line);
+            if let Some(update) = read.context {
                 let _ = context_tx.send(update);
             }
             // What the frame says of agents in the background, whatever else it is: most such
             // frames carry nothing for the conversation. Taken in ahead of the frame's own events.
-            let tasks = provider.task_signals(&line);
+            let tasks = read.tasks;
             if !tasks.is_empty()
                 && let Ok(mut active) = active_subagents.lock()
                 && active.apply(&tasks, &[])
             {
                 let _ = subagents_tx.send(active.list());
             }
-            match provider.parse_chat_frame(&line) {
+            match read.frame {
                 ChatFrame::Events(events) => {
                     // The complete frame commits the message; drop the streaming stand-in.
                     clear_partial();
@@ -667,9 +684,14 @@ fn spawn_reader<R: AsyncRead + Unpin + Send + 'static>(
                         }
                     }
                 }
-                ChatFrame::Commands(list) => {
+                ChatFrame::Init { commands, servers } => {
                     // The provider already annotated each command — publish once (the set is fixed).
-                    let _ = commands_tx.send(list);
+                    if let Some(list) = commands {
+                        let _ = commands_tx.send(list);
+                    }
+                    if let Some((file, cwd)) = &servers_at {
+                        crate::integrations::record_seen(file, cwd, servers);
+                    }
                 }
                 // Claude captures its conversation id via the session-start hook, not a chat frame.
                 ChatFrame::SessionId(_) | ChatFrame::Ignore => {}

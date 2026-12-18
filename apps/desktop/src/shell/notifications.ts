@@ -6,6 +6,9 @@ import { nativeImage, Notification } from 'electron'
 import { APP_ICON } from './paths'
 import { getMainWindow, showMainWindow } from './window'
 
+/** The app's icon, read from disk once for every banner. */
+let icon: Electron.NativeImage | null = null
+
 export function showNativeNotification(
   title: string,
   body: string,
@@ -13,10 +16,11 @@ export function showNativeNotification(
   session: string | null,
 ): void {
   if (!Notification.isSupported()) return
+  icon ??= nativeImage.createFromPath(APP_ICON)
   const notification = new Notification({
     title,
     body,
-    icon: nativeImage.createFromPath(APP_ICON),
+    icon,
     // Silent: the daemon plays our own cue (afplay), so let it own the audio — otherwise macOS
     // adds its default notification sound on top and you hear both.
     silent: true,

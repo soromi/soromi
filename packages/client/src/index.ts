@@ -52,6 +52,7 @@ export {
   reviewVarsOf,
   pullGroupOf,
   pullNumberOf,
+  pullStatus,
   pullsNeedingMe,
   repoNameOf,
   reviewPrompt,
@@ -68,12 +69,67 @@ export {
   updateSpaceMessage,
   tint,
   WORKSPACE_COLORS,
+  freeColor,
+  isSignedIn,
+  loginsToCheck,
+  newAgentAccounts,
+  newAgentRows,
+  newWorkspaceLacks,
+  withNewAgent,
   workspaceColor,
   viewedStatus,
 } from '@soromi/core'
+export {
+  EMPTY_INTEGRATION_FORM,
+  INTEGRATION_AGENTS,
+  INTEGRATION_CATALOG,
+  agentTakesPreset,
+  agentTakesTransport,
+  draftOf,
+  draftProblem,
+  editOf,
+  formFromPreset,
+  formProblem,
+  integrationNameFix,
+  groupIntegrations,
+  integrationAccounts,
+  applicable,
+  firstWay,
+  isRequirementBusy,
+  missingRequirements,
+  requirementLine,
+  requirementsOf,
+  specOnMachine,
+  integrationApp,
+  integrationBrand,
+  integrationCanLogin,
+  integrationDetail,
+  integrationMark,
+  integrationPreset,
+  integrationStatusLabel,
+  integrationsKey,
+  isIntegrationAgent,
+  parseIntegrationJson,
+  specFromForm,
+  splitArgs,
+  transportsFor,
+} from '@soromi/core'
+export type {
+  IntegrationAgent,
+  IntegrationAuth,
+  ArgDraft,
+  BrandHints,
+  IntegrationDraft,
+  IntegrationForm,
+  IntegrationPreset,
+  ValueDraft,
+  KeyValue,
+  PresetParam,
+} from '@soromi/core'
 
 // Hooks
-export { useUsage } from './hooks/use-usage'
+export { useLoginUsage } from './hooks/use-login-usage'
+export { savedModelOf, useSavedModels } from './hooks/use-saved-models'
 
 export type {
   AppUpdate,
@@ -83,6 +139,9 @@ export type {
   RelayConfig,
   PullGroup,
   PullGroupId,
+  PullTone,
+  NewAgentRow,
+  NewAgents,
   ReviewVar,
   ReviewVars,
   SeenSessions,
@@ -93,3 +152,42 @@ export type {
 } from '@soromi/core'
 /** The colors a terminal is drawn in (`TerminalSurface`'s `theme`). */
 export type { ITheme as TerminalTheme } from '@xterm/xterm'
+
+// Accounts, the integrations directory, and usage by login
+export {
+  accountIntegrationsLine,
+  accountNameTaken,
+  accountViews,
+  availableIntegrations,
+  directoryLine,
+  FILLING_PERCENT,
+  freeName,
+  FULL_PERCENT,
+  groupLoginUsage,
+  integrationDirectory,
+  integrationKey,
+  integrationLogins,
+  joinNames,
+  loginFolder,
+  loginUsageNote,
+  matchesSearch,
+  needsAttention,
+  sameLogin,
+  usagePeak,
+  usageResetShort,
+  usageWindowShort,
+  withoutLogin,
+  workspaceLogins,
+  workspacesUsing,
+} from '@soromi/core'
+export type {
+  AccountLogin,
+  AccountView,
+  DirectoryEntry,
+  IntegrationConnection,
+  Login,
+} from '@soromi/core'
+export { createSpaceMessage } from '@soromi/core'
+export { defaultModelLine, modelName, modelsFor } from '@soromi/core'
+export { SETUP_AGENTS, accountChoices, withLogin } from '@soromi/core'
+export { boundAccounts, settingsAgents, workspaceFolderPaths } from '@soromi/core'

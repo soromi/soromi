@@ -1,7 +1,7 @@
 import { View } from 'react-native'
 
 //Components
-import { Text, WorkingMark } from '@/components'
+import { Shimmer, Text, WorkingMark } from '@/components'
 
 //Config
 import { defineStyles, useThemedStyles } from '@/config/theme'
@@ -18,7 +18,7 @@ import type { WorkingProps } from '../types'
 
 /**
  * Shown under the conversation while the agent works: a moving mark, a word that changes every few
- * seconds, how long the turn has run and how much context it has taken in. It keeps its own
+ * seconds with a light sweeping across it, how long the turn has run and how much context it has taken in. It keeps its own
  * timers, so their ticks redraw this line and nothing else.
  */
 export const WorkingIndicator = (props: WorkingProps) => {
@@ -29,7 +29,7 @@ export const WorkingIndicator = (props: WorkingProps) => {
   return (
     <View style={styles.root} accessibilityRole="progressbar">
       <WorkingMark />
-      <Text variant="bodySm">{word}</Text>
+      <Shimmer text={word} />
       <Text variant="bodySm" tone="muted" style={styles.meta}>
         {getWorkingMeta(elapsed, props.tokens)}
       </Text>

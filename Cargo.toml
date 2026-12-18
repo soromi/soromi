@@ -6,3 +6,9 @@ members = ["crates/protocol", "crates/daemon"]
 # by `cargo release version` (run from `pnpm version-packages`). Crates set `version.workspace = true`.
 [workspace.package]
 version = "2.0.1"
+
+# The daemon is built once per release and runs all day: a slower, whole-program build for a
+# faster and smaller binary.
+[profile.release]
+lto = "thin"
+codegen-units = 1

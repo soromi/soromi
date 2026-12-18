@@ -1,15 +1,19 @@
 import { create } from 'zustand'
 
 //Packages
-import { repoKey } from '@soromi/client'
+import { repoKey, isRequirementBusy } from '@soromi/client'
+import { integrationsKey } from '@soromi/client'
 import type { SeenSessions, WorkspaceInfo } from '@soromi/client'
 
 //Types
 import type {
+  Integration,
   DirEntry,
   GitStatusInfo,
   PullRequestDetail,
   PullRequestSummary,
+  Requirement,
+  RequirementStep,
 } from '@soromi/protocol'
 
 /** Which view the contextual sidebar shows. */
@@ -25,6 +29,50 @@ export const SIDEBAR_MODES: SidebarMode[] = [
 ]
 
 /** A repository's pull requests as the daemon last told them (`pull-requests`), or why none. */
+export type SettingsSection =
+  | 'accounts'
+  | 'integrations'
+  | 'models'
+  | 'appearance'
+  | 'notifications'
+  | 'browser'
+  | 'review'
+  | 'remote'
+  | 'about'
+
+/** A place in the settings: a section, and what of it is open. */
+export interface SettingsTarget {
+  section: SettingsSection
+  /** An account, opened. */
+  account?: string
+  /** The form for a new account, opened, for this agent. */
+  addAccount?: string
+  /** An integration, opened, by its key in the directory. */
+  integration?: string
+}
+
+/** An agent's integrations for an account, as the daemon last listed them. */
+export interface IntegrationsState {
+  /** The agent's file they live in, for the person's bearings. */
+  path: string
+  items: Integration[]
+  /** Other accounts whose agent reads the same file, so share the list. */
+  sharedWith: string[]
+  /** Anything worth saying about what was last done (what a copy left out). */
+  note?: string
+  /** Why they could not be listed or changed. */
+  error?: string
+  fetchedAt: number
+}
+
+/** A sign-in to an integration: started, in the browser (at `url`), finished well (until the
+ * list says so itself), or failed. */
+export interface IntegrationLoginState {
+  state: 'waiting' | 'browser' | 'done' | 'failed'
+  url?: string
+  error?: string
+}
+
 export interface PullsState {
   /** The repository, as `owner/name`, once known. */
   repo?: string
@@ -217,11 +265,30 @@ const readSeen = (): SeenSessions => {
     return {}
   }
 }
-const writeSeen = (seen: SeenSessions): void => {
+// The session in view is marked seen every time it changes, which while its agent works is about
+// once a second, and writing the whole record down each time is work for nothing: it is kept once
+// it has stopped changing for a moment, and at once if the window is going away first.
+const SEEN_SAVE_MS = 2000
+let seenToSave: SeenSessions | null = null
+let seenSaveTimer: ReturnType<typeof setTimeout> | undefined
+
+function saveSeen(): void {
+  clearTimeout(seenSaveTimer)
+  seenSaveTimer = undefined
+  if (!seenToSave) return
   try {
-    localStorage.setItem(SEEN_KEY, JSON.stringify(seen))
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seenToSave))
   } catch {}
+  seenToSave = null
 }
+
+const writeSeen = (seen: SeenSessions): void => {
+  seenToSave = seen
+  // Not pushed back by each change: a session at work for an hour is still written down as it goes.
+  seenSaveTimer ??= setTimeout(saveSeen, SEEN_SAVE_MS)
+}
+
+if (typeof window !== 'undefined') window.addEventListener('pagehide', saveSeen)
 const nowSeconds = () => Math.floor(Date.now() / 1000)
 
 /** `seen` against a fresh session list: a session met for the first time counts as seen now (what
@@ -279,7 +346,7 @@ export type Overlay =
       name: string
     }
   | { id: string; type: 'create-space' }
-  | { id: string; type: 'settings' }
+  | { id: string; type: 'settings'; at?: SettingsTarget }
   | { id: string; type: 'workspace-settings'; workspace: string }
   | { id: string; type: 'conversations'; workspace: string }
 
@@ -323,6 +390,16 @@ interface UiState {
    * in its composer when the daemon says which session it is, not sent. Forgotten if no session
    * opens soon. */
   pendingDrafts: Record<string, { text: string; at: number }>
+  /** Each agent's integrations for an account, by `integrationsKey(agent, account)`. */
+  integrations: Record<string, IntegrationsState>
+  /** How adding or editing an integration went, by the request it was asked with. */
+  integrationChanges: Record<string, { error?: string }>
+  /** What integrations need on the machine, by id, as the daemon last said; and how what was asked
+   * of each is going, or ended. */
+  requirements: Record<string, Requirement>
+  requirementSteps: Record<string, RequirementStep>
+  /** Sign-ins to integrations under way, by `integrationsKey(agent, account)#name`. */
+  integrationLogins: Record<string, IntegrationLoginState>
   /** The shell this window shows in each workspace's Terminal tab. The list itself is the daemon's
    * (`workspace.shells`), the same on every device; which one is in front is this window's own. */
   activeShell: Record<string, string>
@@ -385,6 +462,24 @@ interface UiState {
   ) => void
   /** Keeps `text` for the next session opened in `workspace` (see `pendingDrafts`). */
   setPendingDraft: (workspace: string, text: string) => void
+  setIntegrations: (
+    agent: string,
+    account: string,
+    state: Omit<IntegrationsState, 'fetchedAt'>,
+  ) => void
+  /** Notes how a change went; `null` forgets it. */
+  setIntegrationChange: (request: string, outcome: { error?: string } | null) => void
+  setRequirements: (items: Requirement[]) => void
+  setRequirementStep: (id: string, step: RequirementStep) => void
+  /** Notes a sign-in's step; `null` forgets it. */
+  setIntegrationLogin: (
+    agent: string,
+    account: string,
+    name: string,
+    login: IntegrationLoginState | null,
+  ) => void
+  /** Forgets every sign-in under way: on a reconnect, the daemon no longer follows them. */
+  clearIntegrationLogins: () => void
   /** The text kept for a session now opened in `workspace`, if one was and it is recent. */
   takePendingDraft: (workspace: string) => string | null
   /** Shows another of the workspace's repositories in the Git tab. */
@@ -402,6 +497,8 @@ interface UiState {
   selectBrowserTab: (workspace: string, id: string) => void
   openCreateSpace: () => void
   openSettings: () => void
+  /** The settings at a place in them. */
+  openSettingsAt: (at: SettingsTarget) => void
   openWorkspaceSettings: (workspace: string) => void
   /** A workspace's earlier conversations, to carry one on in a tab. */
   openConversations: (workspace: string) => void
@@ -429,6 +526,34 @@ interface UiState {
   setError: (error: string | null) => void
 }
 
+// A panel's width is set on every move of the pointer while its edge is dragged, and writing each
+// one down would block the drag on the disk. Each is kept once it has stopped changing, and at
+// once if the window is going away first.
+const WIDTH_SAVE_MS = 250
+const widthsToSave = new Map<string, number>()
+let widthSaveTimer: ReturnType<typeof setTimeout> | undefined
+
+function saveWidths(): void {
+  clearTimeout(widthSaveTimer)
+  widthSaveTimer = undefined
+  for (const [key, width] of widthsToSave) {
+    try {
+      localStorage.setItem(key, String(width))
+    } catch {
+      // Not kept: it still applies until the app closes.
+    }
+  }
+  widthsToSave.clear()
+}
+
+function saveWidthSoon(key: string, width: number): void {
+  widthsToSave.set(key, width)
+  clearTimeout(widthSaveTimer)
+  widthSaveTimer = setTimeout(saveWidths, WIDTH_SAVE_MS)
+}
+
+if (typeof window !== 'undefined') window.addEventListener('pagehide', saveWidths)
+
 export const useAppStore = create<UiState>()((set, get) => ({
   active: readActiveWorkspace(),
   activeSession: {},
@@ -441,6 +566,11 @@ export const useAppStore = create<UiState>()((set, get) => ({
   pulls: {},
   pullDetails: {},
   pendingDrafts: {},
+  integrations: {},
+  integrationLogins: {},
+  integrationChanges: {},
+  requirements: {},
+  requirementSteps: {},
   activeShell: {},
   activeBrowserTab: {},
   sidebarMode: readExplorerModes()[readActiveWorkspace() ?? ''] ?? 'files',
@@ -586,6 +716,62 @@ export const useAppStore = create<UiState>()((set, get) => ({
         [`${repoKey(workspace, folder)}#${number}`]: { detail, error },
       },
     })),
+  setIntegrations: (agent, account, state) =>
+    set((current) => {
+      const key = integrationsKey(agent, account)
+      // A list arriving settles the sign-ins that ended under it; the ones still going stay,
+      // since the daemon says when they end (lists come for other reasons meanwhile).
+      const integrationLogins = Object.fromEntries(
+        Object.entries(current.integrationLogins).filter(
+          ([at, login]) =>
+            !at.startsWith(`${key}#`) || login.state === 'waiting' || login.state === 'browser',
+        ),
+      )
+      const fetchedAt = Math.floor(Date.now() / 1000)
+      // Accounts that read the same file have the same list.
+      const everyone = [account, ...state.sharedWith]
+      const shared = Object.fromEntries(
+        everyone.map((one) => [
+          integrationsKey(agent, one),
+          { ...state, sharedWith: everyone.filter((other) => other !== one), fetchedAt },
+        ]),
+      )
+      return {
+        integrations: { ...current.integrations, ...shared },
+        integrationLogins,
+      }
+    }),
+  setIntegrationLogin: (agent, account, name, login) =>
+    set((current) => {
+      const at = `${integrationsKey(agent, account)}#${name}`
+      const { [at]: _gone, ...rest } = current.integrationLogins
+      return { integrationLogins: login ? { ...rest, [at]: login } : rest }
+    }),
+  clearIntegrationLogins: () => set({ integrationLogins: {} }),
+  setRequirements: (items) =>
+    set((current) => {
+      const requirementSteps = { ...current.requirementSteps }
+      for (const { id, step } of items) {
+        // One going on, from before this window was told of it, is picked up where it is; and one
+        // that ended while it was not told is over.
+        if (step) requirementSteps[id] = step
+        else if (isRequirementBusy(requirementSteps[id])) delete requirementSteps[id]
+      }
+      return {
+        requirements: {
+          ...current.requirements,
+          ...Object.fromEntries(items.map((one) => [one.id, one])),
+        },
+        requirementSteps,
+      }
+    }),
+  setRequirementStep: (id, step) =>
+    set((current) => ({ requirementSteps: { ...current.requirementSteps, [id]: step } })),
+  setIntegrationChange: (request, outcome) =>
+    set((current) => {
+      const { [request]: _gone, ...rest } = current.integrationChanges
+      return { integrationChanges: outcome ? { ...rest, [request]: outcome } : rest }
+    }),
   setPendingDraft: (workspace, text) =>
     set((state) => ({
       pendingDrafts: { ...state.pendingDrafts, [workspace]: { text, at: Date.now() } },
@@ -634,6 +820,12 @@ export const useAppStore = create<UiState>()((set, get) => ({
     set((state) => {
       if (state.overlays.at(-1)?.type === 'settings') return {}
       return { overlays: [...state.overlays, { id: crypto.randomUUID(), type: 'settings' }] }
+    }),
+  openSettingsAt: (at) =>
+    set((state) => {
+      const rest =
+        state.overlays.at(-1)?.type === 'settings' ? state.overlays.slice(0, -1) : state.overlays
+      return { overlays: [...rest, { id: crypto.randomUUID(), type: 'settings', at }] }
     }),
   openWorkspaceSettings: (workspace) =>
     set((state) => {
@@ -757,9 +949,7 @@ export const useAppStore = create<UiState>()((set, get) => ({
     }),
   setSidebarWidth: (width) => {
     const sidebarWidth = clampSidebarWidth(width)
-    try {
-      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth))
-    } catch {}
+    saveWidthSoon(SIDEBAR_WIDTH_KEY, sidebarWidth)
     set({ sidebarWidth })
   },
   setExplorerOpen: (explorerOpen) => {
@@ -770,25 +960,17 @@ export const useAppStore = create<UiState>()((set, get) => ({
   },
   setBrowserWidth: (width) => {
     const browserWidth = clampBrowserWidth(width)
-    try {
-      localStorage.setItem(BROWSER_WIDTH_KEY, String(browserWidth))
-    } catch {
-      // Not kept: it still applies until the app closes.
-    }
+    saveWidthSoon(BROWSER_WIDTH_KEY, browserWidth)
     set({ browserWidth })
   },
   setDockWidth: (width) => {
     const dockWidth = Math.max(MIN_DOCK_WIDTH, Math.round(width))
-    try {
-      localStorage.setItem(DOCK_WIDTH_KEY, String(dockWidth))
-    } catch {}
+    saveWidthSoon(DOCK_WIDTH_KEY, dockWidth)
     set({ dockWidth })
   },
   setExplorerWidth: (width) => {
     const explorerWidth = clampExplorerWidth(width)
-    try {
-      localStorage.setItem(EXPLORER_WIDTH_KEY, String(explorerWidth))
-    } catch {}
+    saveWidthSoon(EXPLORER_WIDTH_KEY, explorerWidth)
     set({ explorerWidth })
   },
   setNotice: (notice) => set({ notice }),

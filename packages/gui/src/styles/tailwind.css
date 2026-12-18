@@ -170,21 +170,43 @@
 
 /*
  * The status pulse for workspace activity dots (a warm ring that fades outward). Exposed as
- * `animate-status-pulse`; pair with `motion-safe:` so it respects reduced-motion.
+ * `animate-status-pulse`; pair with `motion-safe:` so it respects reduced-motion. The ring is a
+ * copy of the dot's own shape behind it that grows and fades: only its transform and opacity
+ * change, which the compositor animates by itself, where a growing shadow on the dot would be
+ * painted again every frame for as long as a session waits.
  */
-@theme {
-  --animate-status-pulse: status-pulse 1.6s ease-out infinite;
+@keyframes status-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
 
-  @keyframes status-pulse {
-    0% {
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--soromi-warn) 55%, transparent);
-    }
-    70% {
-      box-shadow: 0 0 0 5px color-mix(in srgb, var(--soromi-warn) 0%, transparent);
-    }
-    100% {
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--soromi-warn) 0%, transparent);
-    }
+@utility animate-status-pulse {
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background-color: var(--soromi-warn);
+    pointer-events: none;
+    animation: status-pulse 1.6s ease-out infinite;
+  }
+}
+
+@layer base {
+  /* The ring is placed against its dot. In the base layer, so a dot placed some other way (an
+     `absolute` badge) keeps the position it was given. */
+  [class*="animate-status-pulse"] {
+    position: relative;
   }
 }
 

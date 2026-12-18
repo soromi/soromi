@@ -1,4 +1,3 @@
-import { sessionStatus } from '@soromi/core'
 import { useCallback } from 'react'
 import { Pressable, View } from 'react-native'
 
@@ -12,6 +11,7 @@ import { defineStyles, useThemedStyles } from '@/config/theme'
 import { getSessionLine } from '../helpers'
 
 //Hooks
+import { useViewedStatus } from '@/hooks/use-viewed'
 import { useSessionItem } from '../hooks/use-session-item'
 
 //Type
@@ -26,6 +26,7 @@ export const SessionRow = (props: RowProps) => {
   const styles = useThemedStyles(makeStyles)
   const session = props.session
   const item = useSessionItem(session, props.peers, props.onMenu)
+  const status = useViewedStatus(session)
   const active = props.active
   const flush = props.flush
 
@@ -46,13 +47,13 @@ export const SessionRow = (props: RowProps) => {
       onPress={item.handleOpen}
       onLongPress={item.handleLongPress}
     >
-      <StatusDot status={sessionStatus(session)} />
+      <StatusDot status={status} />
       <View style={styles.text}>
         <Text variant="title" numberOfLines={1}>
           {item.name}
         </Text>
         <Text variant="bodySm" tone="muted" numberOfLines={1}>
-          {getSessionLine(session, props.now)}
+          {getSessionLine(session, status, props.now)}
         </Text>
       </View>
     </Pressable>

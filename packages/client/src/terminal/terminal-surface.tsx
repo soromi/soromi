@@ -1,6 +1,7 @@
 import { CanvasAddon } from '@xterm/addon-canvas'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import clsx from 'clsx'
@@ -15,6 +16,9 @@ import styles from './terminal-surface.module.css'
 //Types
 import type { Transport } from '@soromi/core'
 
+/** How long a pane's size must hold still before the terminal is fitted to it and the PTY told. */
+const RESIZE_SETTLE_MS = 100
+
 interface TerminalSurfaceProps {
   transport: Transport
   session: string
@@ -24,6 +28,9 @@ interface TerminalSurfaceProps {
   theme: ITheme
   /** Font size in px. Hosts can shrink it to fit more columns in a narrow pane. Defaults to 13. */
   fontSize?: number
+  /** Opens a web address clicked in the output, the host's way (its browser). Without one, a
+   * new tab of this page's browser. */
+  onOpenLink?: (url: string) => void
 }
 
 /**
@@ -41,10 +48,15 @@ export function TerminalSurface({
   active,
   theme,
   fontSize = 13,
+  onOpenLink,
 }: TerminalSurfaceProps) {
   const containerRef = useRef<HTMLDivElement>(null)
+  // Read at click time, so a host's new opener needs no remount.
+  const onOpenLinkRef = useRef(onOpenLink)
+  onOpenLinkRef.current = onOpenLink
   const termRef = useRef<Terminal | null>(null)
-  const fitRef = useRef<FitAddon | null>(null)
+  // Fits the mounted terminal to its pane and claims that size anew (see the mount effect).
+  const reclaimRef = useRef<(() => void) | null>(null)
   // Whether this viewport controls the terminals: when it gains control it must re-fit and claim
   // the size (until then the pane showed the terminal at the size of whoever was in control).
   const inControl = useClientStore((s) => s.controlHolder === null)
@@ -73,9 +85,17 @@ export function TerminalSurface({
     const unicode11 = new Unicode11Addon()
     term.loadAddon(unicode11)
     term.unicode.activeVersion = '11'
+    // Web addresses in the output underline on hover and open on click.
+    term.loadAddon(
+      new WebLinksAddon((event, uri) => {
+        event.preventDefault()
+        const open = onOpenLinkRef.current
+        if (open) open(uri)
+        else window.open(uri, '_blank', 'noreferrer')
+      }),
+    )
     term.open(container)
     termRef.current = term
-    fitRef.current = fit
 
     // Canvas renderer: GPU-composited, reliable in the desktop webview, and free of WebGL's
     // per-page context limit (which the parked-buffer model, one live terminal per tab, can hit).
@@ -111,16 +131,32 @@ export function TerminalSurface({
     // resizing later reflows TUI content into garbage). Reconnect re-attaches; the redraw's
     // reset-prefix keeps that clean.
     let attached = false
-    const syncSize = () => {
-      if (!term.element || container.clientWidth === 0 || container.clientHeight === 0) return
-      if (controls()) {
-        try {
-          fit.fit()
-        } catch {
-          return
-        }
+    // The size last claimed for the PTY, so it is claimed again only when it changes. Forgotten
+    // whenever the daemon may no longer hold it (a new link, a new process, control regained).
+    let claimed: { cols: number; rows: number } | null = null
+    let settle: ReturnType<typeof setTimeout> | undefined
+    const laidOut = () =>
+      !!term.element && container.clientWidth !== 0 && container.clientHeight !== 0
+    // Fits the terminal to its pane and claims that size. The two go together, so the terminal
+    // here and the PTY never disagree about the size output is drawn for.
+    const claimSize = (): boolean => {
+      if (!controls()) return true
+      try {
+        fit.fit()
+      } catch {
+        return false
+      }
+      if (claimed?.cols !== term.cols || claimed?.rows !== term.rows) {
+        claimed = { cols: term.cols, rows: term.rows }
         transport.send({ type: 'resize', session, cols: term.cols, rows: term.rows })
       }
+      return true
+    }
+    // Now: the size is claimed, and the session attached if it is not yet (in that order).
+    const syncSize = () => {
+      clearTimeout(settle)
+      if (!laidOut()) return
+      if (!claimSize()) return
       if (!attached && transport.isOpen()) {
         attached = true
         // The chat held from an earlier attach goes along, so only what was missed is sent again.
@@ -128,12 +164,28 @@ export function TerminalSurface({
         transport.send({ type: 'attach', session, chat })
       }
     }
+    // The pane changed size. A pane being dragged or animated changes every frame, and each new
+    // size makes the terminal re-wrap, the PTY resize and the program redraw: once it is attached,
+    // wait for the size to settle. Before that the first claim goes at once, ahead of the attach.
+    const onResize = () => {
+      if (!attached || claimed === null) {
+        syncSize()
+        return
+      }
+      clearTimeout(settle)
+      settle = setTimeout(syncSize, RESIZE_SETTLE_MS)
+    }
+    reclaimRef.current = () => {
+      claimed = null
+      syncSize()
+    }
 
-    const observer = new ResizeObserver(syncSize)
+    const observer = new ResizeObserver(onResize)
     observer.observe(container)
     syncSize()
     const offOpen = transport.onOpen(() => {
       attached = false
+      claimed = null
       syncSize()
     })
     // The agent was relaunched (folders/account changed): clear and re-attach, so the pane shows
@@ -142,11 +194,14 @@ export function TerminalSurface({
       if (message.type === 'session-reset' && message.session === session) {
         term.reset()
         attached = false
+        claimed = null
         syncSize()
       }
     })
 
     return () => {
+      clearTimeout(settle)
+      reclaimRef.current = null
       observer.disconnect()
       offOutput()
       offSize()
@@ -155,7 +210,6 @@ export function TerminalSurface({
       inputSub.dispose()
       term.dispose()
       termRef.current = null
-      fitRef.current = null
     }
   }, [transport, session, fontSize])
 
@@ -176,19 +230,11 @@ export function TerminalSurface({
   useEffect(() => {
     if (!active || !inControl) return
     const term = termRef.current
-    const fit = fitRef.current
-    const container = containerRef.current
-    if (!term || !fit || !container || !term.element) return
-    if (container.clientWidth !== 0 && container.clientHeight !== 0) {
-      try {
-        fit.fit()
-        transport.send({ type: 'resize', session, cols: term.cols, rows: term.rows })
-      } catch {
-        // Renderer not ready; the mount effect's observer will retry.
-      }
-    }
+    if (!term) return
+    // Asked again even at the same size: whoever was in control may have left the PTY at theirs.
+    reclaimRef.current?.()
     term.focus()
-  }, [active, inControl, transport, session])
+  }, [active, inControl])
 
   return (
     <div className={clsx(styles.pane, !active && styles.hidden, !inControl && styles.watching)}>

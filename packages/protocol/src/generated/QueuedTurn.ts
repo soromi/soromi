@@ -5,4 +5,8 @@
  * next turn once the running one ends, rather than steering it. `text` is its start, for showing
  * (the daemon keeps all of it); `files` how many attachments go with it.
  */
-export type QueuedTurn = { id: string, text: string, files?: number, };
+export type QueuedTurn = { id: string, text: string, 
+/**
+ * `text` is only the start of a long message; `ChatQueuedText` asks for all of it.
+ */
+cut?: boolean, files?: number, };

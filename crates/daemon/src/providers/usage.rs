@@ -22,11 +22,17 @@ pub enum UsageOutcome {
 /// that can't read usage (`Forbidden` / `Temporary`, both surfaced to the user) from one with no
 /// login at all (`NotSignedIn`, omitted).
 pub async fn fetch(
-    provider: &dyn Provider,
+    provider: &'static dyn Provider,
     config_dir: &Path,
     client: &reqwest::Client,
 ) -> UsageOutcome {
-    let auth = match provider.usage_auth(config_dir) {
+    // Reading the credential can mean running a program (the Keychain's, on a Mac) and waiting on
+    // it: on a thread that may block, so the other accounts' usage is asked for meanwhile.
+    let dir = config_dir.to_path_buf();
+    let auth = tokio::task::spawn_blocking(move || provider.usage_auth(&dir))
+        .await
+        .unwrap_or(UsageAuthState::None);
+    let auth = match auth {
         UsageAuthState::Ready(auth) => auth,
         // Known from the credential: skip the doomed call and tell the user to re-login.
         UsageAuthState::MissingScope => return UsageOutcome::Forbidden,

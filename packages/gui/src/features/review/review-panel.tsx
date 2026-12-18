@@ -6,6 +6,7 @@ import {
   githubMarkdown,
   groupPullRequests,
   pullNumberOf,
+  pullStatus,
   repoKey,
   repoLabel,
   repoNameOf,
@@ -30,8 +31,8 @@ import { RepoPicker } from '@/features/git/repo-picker'
 import { Chevron, SearchGlyph, useMinuteClock } from '@/features/sidebar/shared'
 
 //Types
-import type { PullGroupId } from '@soromi/client'
-import type { PullCommentKind, PullRequestSummary } from '@soromi/protocol'
+import type { PullGroupId, PullTone } from '@soromi/client'
+import type { PullCommentKind, PullRequestSummary, WorkspaceSummary } from '@soromi/protocol'
 
 /** The color each group's square is drawn in. */
 const GROUP_COLOR: Record<PullGroupId, string> = {
@@ -41,20 +42,18 @@ const GROUP_COLOR: Record<PullGroupId, string> = {
   ready: 'var(--soromi-accent)',
 }
 
-/** What a pull request's chip says of it, and in what color: the one thing most worth knowing. */
-function pullStatus(pull: PullRequestSummary): { label: string; color: string } {
-  if (pull.draft) return { label: 'Draft', color: 'var(--soromi-text-faint)' }
-  if (pull.merge === 'conflicting')
-    return { label: 'Merge conflict', color: 'var(--soromi-danger)' }
-  if (pull.checks === 'failing') return { label: 'Checks failed', color: 'var(--soromi-danger)' }
-  if (pull.review === 'changes-requested') {
-    return { label: 'Changes requested', color: 'var(--soromi-danger)' }
-  }
-  if (pull.review === 'approved') return { label: 'Approved', color: 'var(--soromi-info)' }
-  if (pull.checks === 'pending')
-    return { label: 'Checks running', color: 'var(--soromi-amber-text)' }
-  return { label: 'Open', color: 'var(--soromi-accent)' }
+/** The color a pull request's chip is drawn in, by what it says. */
+const TONE_COLOR: Record<PullTone, string> = {
+  quiet: 'var(--soromi-text-faint)',
+  bad: 'var(--soromi-danger)',
+  info: 'var(--soromi-info)',
+  warn: 'var(--soromi-amber-text)',
+  good: 'var(--soromi-accent)',
 }
+
+/** A stable stand-in for a workspace that is not there: a fresh list per read would never compare
+ *  equal, and the store would have the panel draw without end. */
+const NO_BINDINGS: WorkspaceSummary['accounts'] = []
 
 const EMPTY = 'px-3 py-[26px] text-center text-[12.5px] text-[var(--soromi-text-faint)]'
 const MONO = '[font-family:var(--soromi-font-mono)]'
@@ -323,7 +322,11 @@ function PullRow({
       onClick={() => onOpen(pull.number)}
       className="flex w-full cursor-pointer appearance-none items-start gap-[9px] rounded-[8px] border-none bg-transparent px-2 py-2 text-left hover:bg-[var(--soromi-bg-hover)]"
     >
-      <span className="mt-0.5 flex flex-none" style={{ color: status.color }} title={status.label}>
+      <span
+        className="mt-0.5 flex flex-none"
+        style={{ color: TONE_COLOR[status.tone] }}
+        title={status.label}
+      >
         <PullGlyph />
       </span>
       <span className="min-w-0 flex-1 leading-[1.45]">
@@ -372,7 +375,7 @@ function PullDetail({
   const setPendingDraft = useAppStore((s) => s.setPendingDraft)
   const { bindings, profiles, template } = useClientStore(
     useShallow((s) => ({
-      bindings: s.workspaces.find((w) => w.name === workspace)?.accounts ?? [],
+      bindings: s.workspaces.find((w) => w.name === workspace)?.accounts ?? NO_BINDINGS,
       profiles: s.accounts,
       template: s.reviewTemplate,
     })),
@@ -438,7 +441,7 @@ function PullDetail({
               <span className={cn(MONO, 'text-[11.5px]')}>{summary.head}</span>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <span className={CHIP} style={{ color: pullStatus(summary).color }}>
+              <span className={CHIP} style={{ color: TONE_COLOR[pullStatus(summary).tone] }}>
                 {pullStatus(summary).label}
               </span>
               <span className={CHIP}>

@@ -153,7 +153,11 @@ function SourceView({
           ]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
-              setDirty(update.state.doc.toString() !== savedValue.current)
+              // A different length settles it without writing the whole file out as text, which
+              // is the case on nearly every keystroke.
+              const doc = update.state.doc
+              const saved = savedValue.current
+              setDirty(doc.length !== saved.length || doc.toString() !== saved)
             }
           }),
         ]

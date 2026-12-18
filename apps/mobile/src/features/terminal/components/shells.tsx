@@ -58,7 +58,7 @@ export const Shells = (props: ShellsProps) => {
       {active ? (
         // One terminal at a time, started over for each: going back to one has the daemon draw
         // its screen again as it stands.
-        <TerminalPane key={active.id} session={active.id} />
+        <TerminalPane key={active.id} session={active.id} shell />
       ) : (
         <View style={styles.empty}>
           <Text variant="bodySm" tone="muted" style={styles.message}>

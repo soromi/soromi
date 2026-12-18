@@ -123,7 +123,7 @@ export function ReviewSection() {
 
       <div>
         <div className={cn(LABEL, 'mb-3 px-1.5')}>Preview</div>
-        <div className="rounded-[12px] border border-[var(--soromi-border-subtle)] bg-[var(--soromi-bg-inset)] px-4 py-3.5">
+        <div className="rounded-[12px] border border-[var(--soromi-border-subtle)] bg-[var(--soromi-bg-terminal)] px-4 py-3.5">
           <div className="mb-2 text-[11.5px] text-[var(--soromi-text-faint)]">
             Example: {REVIEW_SAMPLE.repo}#{REVIEW_SAMPLE.number}
           </div>

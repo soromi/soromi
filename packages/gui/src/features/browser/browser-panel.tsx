@@ -34,6 +34,9 @@ export function BrowserPanel() {
       select: s.selectBrowserTab,
     })),
   )
+  // The panel stays mounted behind the other tabs and a closed Explorer, so it says when it is
+  // the one showing: what it does on a timer is for someone looking at it.
+  const showing = useAppStore((s) => s.explorerOpen && s.sidebarMode === 'browser')
   const workspaces = useClientStore((c) => c.workspaces)
   const tabs = workspaces.find((w) => w.name === active)?.browser_tabs ?? EMPTY
   const shown = tabs.find((tab) => tab.id === activeTab) ?? tabs[0]
@@ -105,7 +108,7 @@ export function BrowserPanel() {
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {tabs.length === 0 && <BrowserStart onOpen={open} />}
+        {tabs.length === 0 && <BrowserStart onOpen={open} active={showing} />}
         {workspaces.flatMap((workspace) =>
           (workspace.browser_tabs ?? EMPTY).map((tab) => (
             <BrowserView

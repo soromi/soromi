@@ -1,4 +1,4 @@
-import { groupChanges, parseDiff, repoLabel } from '@soromi/core'
+import { groupChanges, parseDiff } from '@soromi/core'
 
 //Config
 import { routes } from '@/config/router'
@@ -10,7 +10,7 @@ import { GIT } from './constants/git'
 import type { GitChange, GitStatusInfo } from '@soromi/protocol'
 import type { Href } from 'expo-router'
 import type { TextTone } from '@/config/theme'
-import type { ChangeGroup, ChangeItem, ChangeSection, DiffItem, RepoChoice } from './types'
+import type { ChangeGroup, ChangeItem, ChangeSection, DiffItem } from './types'
 
 const toItems = (changes: GitChange[], group: ChangeGroup): ChangeItem[] =>
   changes.map((change) => ({ key: `${group}:${change.path}`, change, group }))
@@ -62,10 +62,6 @@ export const getDiffHref = (workspace: string, folder: string, item: ChangeItem)
     staged: item.group === 'staged' ? '1' : '0',
   },
 })
-
-/** A workspace's repositories as choices: each by its folder's name, the root by that word. */
-export const toRepoChoices = (repos: string[]): RepoChoice[] =>
-  repos.map((folder) => ({ folder, label: repoLabel(folder, GIT.copy.root) }))
 
 /** A patch as list items. */
 export const toDiffItems = (patch: string): DiffItem[] =>

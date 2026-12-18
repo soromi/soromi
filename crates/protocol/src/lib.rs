@@ -13,12 +13,15 @@ pub use messages::{
     AgentAccount, AgentUsage, ApprovalForm, BrowserAction, BrowserInput, BrowserInstall,
     BrowserStatus, BrowserTab, ChatCursor, ChatEvent, ChatFile, CheckState, ClientMessage,
     DeviceRoute, DeviceSummary, DirEntry, EntryKind, FormChoice, FormField, FormFieldKind,
-    GitChange, GitStatusInfo, HostInfo, IncompatibleAction, Launcher, LocalPort, MergeState,
+    GitChange, GitStatusInfo, HostInfo, IncompatibleAction, Integration, IntegrationArgEdit,
+    IntegrationClient, IntegrationEdit, IntegrationScope, IntegrationSpec, IntegrationStatus,
+    IntegrationTransport, IntegrationValueEdit, Launcher, LocalPort, LoginUsage, MergeState,
     ModelOption, ModelsRefreshFailure, PastConversation, PermissionMode, PointerAction,
     ProviderModels, PullCommentKind, PullRequestComment, PullRequestDetail, PullRequestSummary,
-    QueuedTurn, RemoteConfig, RemoteDefaults, ReviewDecision, ServerMessage, SessionMode,
-    SessionSummary, ShellSummary, Skill, SkillKind, SkillScope, SlashCommand, SubAgent,
-    ToolApproval, ToolKind, UsageWindow, WorkspaceSummary,
+    QueuedTurn, RemoteConfig, RemoteDefaults, Requirement, RequirementAction, RequirementInstall,
+    RequirementStep, ReviewDecision, SavedModel, ServerMessage, SessionMode, SessionSummary,
+    ShellSummary, ShownValue, Skill, SkillKind, SkillScope, SlashCommand, SubAgent, ToolApproval,
+    ToolKind, UsageWindow, WorkspaceSummary,
 };
 pub use status::{KeepAwakeMode, Status};
 

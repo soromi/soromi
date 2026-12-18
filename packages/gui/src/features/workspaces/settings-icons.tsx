@@ -19,16 +19,6 @@ export function FolderIcon() {
   )
 }
 
-export function UsersIcon() {
-  return (
-    <svg {...props} aria-hidden="true">
-      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-      <circle cx="9" cy="7" r="4" />
-      <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
-    </svg>
-  )
-}
-
 export function InstructionsIcon() {
   return (
     <svg {...props} aria-hidden="true">
@@ -47,14 +37,24 @@ export function WarningIcon() {
   )
 }
 
-export function PaletteIcon() {
+export function SlidersIcon() {
   return (
     <svg {...props} aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <circle cx="8.5" cy="10" r="1.2" />
-      <circle cx="12.5" cy="7.5" r="1.2" />
-      <circle cx="16" cy="10.5" r="1.2" />
-      <path d="M12 21a3 3 0 0 1-3-3 2 2 0 0 1 2-2h2a3 3 0 0 0 3-3" />
+      <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
+      <circle cx="16" cy="6" r="2" />
+      <circle cx="10" cy="12" r="2" />
+      <circle cx="18" cy="18" r="2" />
+    </svg>
+  )
+}
+
+export function AgentIcon() {
+  return (
+    <svg {...props} aria-hidden="true">
+      <rect x="4" y="8" width="16" height="12" rx="2.5" />
+      <path d="M12 8V5M9 2h6" />
+      <circle cx="9" cy="14" r="1" />
+      <circle cx="15" cy="14" r="1" />
     </svg>
   )
 }

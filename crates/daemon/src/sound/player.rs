@@ -71,12 +71,14 @@ impl SoundPlayer for FileSoundPlayer {
             Cue::Question => &self.question,
             Cue::Complete => &self.complete,
         };
-        let _ = Command::new(&self.program)
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        crate::system::finish_unattended(
+            Command::new(&self.program)
+                .arg(path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn(),
+        );
     }
 }
 

@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
+import { Stack, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useMemo, useState } from 'react'
 import { FlatList, View } from 'react-native'
 
@@ -13,7 +13,9 @@ import { defineStyles, useThemedStyles } from '@/config/theme'
 import { Composer } from '@/features/chat/components/composer'
 import { LoadEarlier } from '@/features/chat/components/earlier'
 import { ChatEmpty } from '@/features/chat/components/empty'
+import { NewChatField, WorkingField } from '@/features/chat/components/field'
 import { ChatRow } from '@/features/chat/components/row'
+import { StreamingReply } from '@/features/chat/components/streaming'
 import { ChatTray } from '@/features/chat/components/tray'
 import { WorkingIndicator } from '@/features/chat/components/working'
 import { ControlBar } from '@/features/layout/components/control-bar'
@@ -36,6 +38,7 @@ import { useChatFiles } from '@/features/chat/hooks/use-chat-files'
 import { useScreenOn } from '@/features/chat/hooks/use-screen-on'
 import { useTurnClock } from '@/features/chat/hooks/use-turn-clock'
 import { useLayout } from '@/hooks/use-layout'
+import { useSeeing } from '@/hooks/use-viewed'
 
 //Screens
 import { PanelPane } from '@/screens/shared/panel-pane'
@@ -46,8 +49,8 @@ import {
   useDaemonChat,
   useDaemonHasEarlier,
   useDaemonInControl,
+  useDaemonReplying,
   useDaemonSession,
-  useDaemonStreaming,
   useDaemonWorkspaceName,
 } from '@/states/daemon/daemon.state.hook'
 import { useLinkOnline } from '@/states/link/link.state.hook'
@@ -61,8 +64,8 @@ import type { TerminalView } from '@/features/terminal/types'
 /**
  * One session's conversation, drawn as the desktop draws it: messages, tool calls that open to
  * their output or diff (a long run of them folded into one line), and the agent's reasoning, live,
- * with a box to send the next message. The header has the session's files, skills, changes and
- * terminals as icons, each opening the panel there: a screen of its own on a phone, a pane beside
+ * with a box to send the next message. The header has the session's files, skills, changes, pull requests
+ * and terminals as icons, each opening the panel there: a screen of its own on a phone, a pane beside
  * the conversation on a tablet.
  */
 export const SessionScreen = () => {
@@ -70,10 +73,11 @@ export const SessionScreen = () => {
   const { id } = useLocalSearchParams<{ id: string }>()
   const session = useDaemonSession(id)
   const events = useDaemonChat(id)
-  const streaming = useDaemonStreaming(id)
+  const replying = useDaemonReplying(id)
   const approvals = useDaemonApprovals(id)
   const hasEarlier = useDaemonHasEarlier(id)
   const workspace = useDaemonWorkspaceName(id)
+  const focused = useIsFocused()
   const inControl = useDaemonInControl()
   const online = useLinkOnline()
   const router = useRouter()
@@ -87,6 +91,7 @@ export const SessionScreen = () => {
 
   useAttach(id)
   useChatFiles(id)
+  useSeeing(session)
 
   const chat = session?.mode === 'chat'
   const working = session?.status === 'thinking'
@@ -98,7 +103,10 @@ export const SessionScreen = () => {
   const loaded = events?.length ?? 0
   const title = session?.title ?? session?.topic ?? session?.account ?? ''
 
-  const rows = useMemo(() => toRows(events, streaming), [events, streaming])
+  // The reply streaming in is not one of the rows: it draws itself under them (`StreamingReply`),
+  // so a piece of it arriving redraws that and not this screen.
+  const rows = useMemo(() => toRows(events, ''), [events])
+  const blank = rows.length === 0 && !replying
 
   const handlePanel = useCallback(
     (view: PanelView) => {
@@ -121,9 +129,11 @@ export const SessionScreen = () => {
     () => ({
       ...getHeaderTitle(title),
       headerShown: !wide,
-      ...getHeaderActions(() => <PanelTabs active={null} onSelect={handlePanel} />),
+      ...getHeaderActions(() => (
+        <PanelTabs active={null} workspace={workspace} onSelect={handlePanel} />
+      )),
     }),
-    [title, wide, handlePanel],
+    [title, wide, workspace, handlePanel],
   )
 
   const agent = session?.agent
@@ -133,10 +143,10 @@ export const SessionScreen = () => {
     () =>
       wide ? (
         <ScreenHeader title={title} leading={agent ? <ProviderMark provider={agent} /> : null}>
-          {!panel && <PanelTabs active={null} onSelect={handlePanel} />}
+          {!panel && <PanelTabs active={null} workspace={workspace} onSelect={handlePanel} />}
         </ScreenHeader>
       ) : null,
-    [wide, title, agent, panel, handlePanel],
+    [wide, title, agent, panel, workspace, handlePanel],
   )
 
   const renderItem = useCallback((info: ListRenderItemInfo<Row>) => <ChatRow row={info.item} />, [])
@@ -174,12 +184,29 @@ export const SessionScreen = () => {
   )
 
   // Under the box, as the desktop's status bar: how much of their plans the agents have used.
-  const usage = useMemo(() => (workspace ? <UsageLine workspace={workspace} /> : null), [workspace])
+  const usage = useMemo(
+    () => (workspace ? <UsageLine workspace={workspace} session={id} /> : null),
+    [workspace, id],
+  )
 
   // The near end of an inverted list is the bottom of the conversation.
   const status = useMemo(
     () => (working && !waiting ? <WorkingIndicator since={since} tokens={tokens} /> : null),
     [working, waiting, since, tokens],
+  )
+
+  // The reply streaming in, then the status, under the newest message.
+  const latest = useMemo(
+    () =>
+      replying ? (
+        <View style={styles.latest}>
+          <StreamingReply session={id} />
+          {status}
+        </View>
+      ) : (
+        status
+      ),
+    [replying, id, status, styles],
   )
 
   return (
@@ -197,7 +224,10 @@ export const SessionScreen = () => {
           )}
           {session?.mode === 'terminal' && view === 'terminal' && <TerminalPane session={id} />}
           <View style={[styles.column, showsTerminal && styles.hidden]}>
-            {rows.length === 0 ? (
+            {blank && chat && !working && workspace && (
+              <NewChatField workspace={workspace} active={focused} />
+            )}
+            {blank ? (
               // Kept out of the list: an inverted list draws its own empty state upside down.
               <View style={styles.empty}>
                 <ChatEmpty chat={chat} />
@@ -211,19 +241,23 @@ export const SessionScreen = () => {
                 contentContainerStyle={styles.list}
                 keyboardShouldPersistTaps="handled"
                 renderItem={renderItem}
-                ListHeaderComponent={status}
+                ListHeaderComponent={latest}
                 ListFooterComponent={earlier}
               />
             )}
-            <Composer
-              session={id}
-              chat={chat}
-              working={working}
-              inControl={inControl}
-              online={online}
-              header={tray}
-              footer={usage}
-            />
+            <View>
+              {working && chat && <WorkingField active={focused} />}
+              <Composer
+                session={id}
+                workspace={workspace ?? ''}
+                chat={chat}
+                working={working}
+                inControl={inControl}
+                online={online}
+                header={tray}
+                footer={usage}
+              />
+            </View>
           </View>
         </KeyboardView>
       </View>
@@ -250,6 +284,8 @@ const makeStyles = defineStyles((theme) => ({
   hidden: { display: 'none' },
   views: { paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  // As far apart as the rows of the list are.
+  latest: { gap: theme.spacing.sm2 },
   list: {
     flexGrow: 1,
     gap: theme.spacing.sm2,

@@ -10,11 +10,10 @@ use soromi_protocol::Status;
 
 /// Reads a chunk of Codex's PTY output for a status signal. Returns `None` when it carries none.
 pub fn parse(chunk: &str) -> Option<Status> {
-    let text = chunk.to_lowercase();
-    if PROMPT.is_match(&text) {
+    if PROMPT.is_match(chunk) {
         return Some(Status::WaitingInput);
     }
-    if WORKING.is_match(&text) {
+    if WORKING.is_match(chunk) {
         return Some(Status::Thinking);
     }
     None
@@ -22,12 +21,12 @@ pub fn parse(chunk: &str) -> Option<Status> {
 
 // Codex prompts for approval before running a command / applying a patch; it also uses a y/n prompt.
 static PROMPT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\(y/n\)|\[y/n\]|allow .*\?|approve .*\?|apply this .*\?").unwrap()
+    Regex::new(r"(?i)\(y/n\)|\[y/n\]|allow .*\?|approve .*\?|apply this .*\?").unwrap()
 });
 // "esc to interrupt" is Codex's working footer, shown while a turn is in flight regardless of the
 // spinner text; "working" / "thinking" back it up.
 static WORKING: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"esc to interrupt|\bworking\b|\bthinking\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)esc to interrupt|\bworking\b|\bthinking\b").unwrap());
 
 #[cfg(test)]
 mod tests {
